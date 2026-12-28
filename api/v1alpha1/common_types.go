@@ -36,6 +36,14 @@ const (
 	ConditionInsecure = "Insecure"
 )
 
+const (
+	// Finalizer keeps a resource until its dependents are gone and the server is cleaned up.
+	Finalizer = "external-databases.mautadine.com/cleanup"
+	// ForceDeleteAnnotation, when "true" on a deleted resource, removes it without waiting for
+	// dependents or cleaning up the server.
+	ForceDeleteAnnotation = "external-databases.mautadine.com/force-delete"
+)
+
 // Engine is a supported database engine.
 // +kubebuilder:validation:Enum=PostgreSQL
 type Engine string

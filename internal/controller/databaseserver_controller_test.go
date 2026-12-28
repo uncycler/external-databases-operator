@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
@@ -34,7 +35,14 @@ import (
 	"github.com/uncycler/external-databases-operator/test/pgserver"
 )
 
-var testEngines = Engines{externaldatabasesv1alpha1.EnginePostgreSQL: postgresql.Engine{}}
+// testAccess returns the access of an operator that runs in operatorNamespace.
+func testAccess(operatorNamespace string) ServerAccess {
+	return ServerAccess{
+		Client:            k8sClient,
+		Engines:           Engines{externaldatabasesv1alpha1.EnginePostgreSQL: postgresql.Engine{}},
+		OperatorNamespace: operatorNamespace,
+	}
+}
 
 // newNamespace creates a namespace holding valid admin credentials and the CA of the test server.
 func newNamespace() string {
@@ -99,7 +107,7 @@ var _ = Describe("DatabaseServer controller", func() {
 	BeforeEach(func() {
 		namespace = newNamespace()
 		recorder = events.NewFakeRecorder(10)
-		reconciler = &DatabaseServerReconciler{Client: k8sClient, Recorder: recorder, Engines: testEngines}
+		reconciler = &DatabaseServerReconciler{ServerAccess: testAccess(namespace), Recorder: recorder}
 	})
 
 	create := func(mutate func(*externaldatabasesv1alpha1.DatabaseServerSpec)) *externaldatabasesv1alpha1.DatabaseServer {
@@ -207,6 +215,31 @@ var _ = Describe("DatabaseServer controller", func() {
 		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
 		reconcileServer(server)
 		Expect(readyReason(server.Status.Conditions)).To(Equal(reasonAvailable))
+	})
+
+	It("cannot be deleted while a database uses it, unless forced", func() {
+		server := create(func(*externaldatabasesv1alpha1.DatabaseServerSpec) {})
+		reconcileServer(server)
+		database := &externaldatabasesv1alpha1.Database{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "shop"},
+			Spec: externaldatabasesv1alpha1.DatabaseSpec{
+				ServerRef: externaldatabasesv1alpha1.ServerReference{Name: server.Name},
+			},
+		}
+		Expect(k8sClient.Create(ctx, database)).To(Succeed())
+
+		Expect(k8sClient.Delete(ctx, server)).To(Succeed())
+		Expect(reconcileServer(server)).To(Equal(dependentsRetryInterval))
+		ready := meta.FindStatusCondition(server.Status.Conditions, externaldatabasesv1alpha1.ConditionReady)
+		Expect(ready.Reason).To(Equal(reasonDependentsExist))
+		Expect(ready.Message).To(ContainSubstring("Database " + namespace + "/shop"))
+
+		server.Annotations = map[string]string{externaldatabasesv1alpha1.ForceDeleteAnnotation: "true"}
+		Expect(k8sClient.Update(ctx, server)).To(Succeed())
+		key := client.ObjectKeyFromObject(server)
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, server))).To(BeTrue())
 	})
 
 	It("ignores a deleted server", func() {

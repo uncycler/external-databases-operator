@@ -290,9 +290,10 @@ var _ = Describe("Manager", Ordered, func() {
 			DeferCleanup(cleanUp, "pod,service", "postgres", "-n", "default")
 
 			// The credentials exist only where each kind must read them from.
-			for _, server := range []struct{ kind, name, secretNamespace string }{
-				{"DatabaseServer", "e2e-namespaced", "default"},
-				{"ClusterDatabaseServer", "e2e-cluster", namespace},
+			for _, server := range []struct{ kind, name, secretNamespace, extra string }{
+				{"DatabaseServer", "e2e-namespaced", "default", ""},
+				{"ClusterDatabaseServer", "e2e-cluster", namespace,
+					"  allowedNamespaces:\n    selector:\n      matchLabels:\n        e2e: allowed\n"},
 			} {
 				By("creating a " + server.kind)
 				run("create", "secret", "generic", server.name, "-n", server.secretNamespace,
@@ -317,7 +318,7 @@ spec:
       name: %s
   authMethods:
     - Password
-`, server.kind, server.name, server.name))
+%s`, server.kind, server.name, server.name, server.extra))
 				_, err := utils.Run(manifest)
 				Expect(err).NotTo(HaveOccurred())
 				DeferCleanup(cleanUp, server.kind, server.name, "-n", "default")
@@ -329,6 +330,41 @@ spec:
 				Expect(run("get", resource, "-n", "default", "-o",
 					`jsonpath={.status.conditions[?(@.type=="Insecure")].reason}`)).To(Equal("DisableTLS"))
 			}
+
+			By("creating a database on the cluster-wide server, which allows namespaces by label")
+			run("label", "namespace", "default", "e2e=allowed")
+			database := exec.Command("kubectl", "apply", "-n", "default", "-f", "-")
+			database.Stdin = strings.NewReader(`
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: Database
+metadata:
+  name: e2e-shop
+spec:
+  serverRef:
+    kind: ClusterDatabaseServer
+    name: e2e-cluster
+  deletionPolicy: Delete
+`)
+			_, err := utils.Run(database)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(cleanUp, "database.external-databases.mautadine.com", "e2e-shop", "-n", "default")
+			run("wait", "database.external-databases.mautadine.com/e2e-shop", "-n", "default",
+				"--for=condition=Ready", "--timeout=3m")
+			listDatabases := func() string {
+				return run("exec", "postgres", "-n", "default", "--",
+					"psql", "-U", "postgres", "-Atc", "SELECT datname FROM pg_database")
+			}
+			Expect(listDatabases()).To(ContainSubstring("e2e-shop"))
+
+			By("deleting the server first, which waits for the database")
+			run("delete", "clusterdatabaseserver", "e2e-cluster", "--wait=false")
+			Eventually(func() string {
+				return run("get", "clusterdatabaseserver", "e2e-cluster", "-o",
+					`jsonpath={.status.conditions[?(@.type=="Ready")].reason}`)
+			}).Should(Equal("DependentsExist"))
+			run("delete", "database.external-databases.mautadine.com", "e2e-shop", "-n", "default", "--timeout=1m")
+			Expect(listDatabases()).NotTo(ContainSubstring("e2e-shop"))
+			run("wait", "clusterdatabaseserver/e2e-cluster", "--for=delete", "--timeout=1m")
 
 			By("finding the event")
 			Eventually(func() string {

@@ -23,21 +23,17 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 )
 
 // ClusterDatabaseServerReconciler reports whether a ClusterDatabaseServer can be managed.
 type ClusterDatabaseServerReconciler struct {
-	client.Client
+	ServerAccess
 	Recorder events.EventRecorder
-	Engines  Engines
-	// OperatorNamespace holds the Secrets and ConfigMaps referenced by cluster-wide servers.
-	OperatorNamespace string
 }
 
-// +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=clusterdatabaseservers,verbs=get;list;watch
+// +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=clusterdatabaseservers,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=clusterdatabaseservers/status,verbs=get;update;patch
 
 // Reconcile logs in to the server and records the result in the status.
@@ -46,15 +42,14 @@ func (r *ClusterDatabaseServerReconciler) Reconcile(ctx context.Context, req ctr
 	if err := r.Get(ctx, req.NamespacedName, server); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	checker := &serverChecker{Client: r.Client, Recorder: r.Recorder, Engines: r.Engines}
+	checker := &serverChecker{ServerAccess: r.ServerAccess, Recorder: r.Recorder}
 	return checker.reconcile(ctx, server, &server.Spec.DatabaseServerSpec, &server.Status, r.OperatorNamespace)
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *ClusterDatabaseServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		// Without the predicate, every status update would trigger another login.
-		For(&externaldatabasesv1alpha1.ClusterDatabaseServer{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&externaldatabasesv1alpha1.ClusterDatabaseServer{}, builder.WithPredicates(changed())).
 		Named("clusterdatabaseserver").
 		Complete(r)
 }

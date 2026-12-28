@@ -17,12 +17,14 @@ limitations under the License.
 package postgresql
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/uncycler/external-databases-operator/internal/engine"
@@ -44,22 +46,43 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	for _, server := range servers {
+		if s, err := server(); err == nil {
+			_ = s.Stop()
+		}
+	}
+	os.Exit(code)
 }
 
-func TestInspect(t *testing.T) {
+// servers starts each version once, when a test first needs it.
+var servers = func() map[string]func() (*pgserver.Server, error) {
+	starters := map[string]func() (*pgserver.Server, error){}
+	for _, version := range versions() {
+		starters[version] = sync.OnceValues(func() (*pgserver.Server, error) {
+			return pgserver.Start(context.Background(), version)
+		})
+	}
+	return starters
+}()
+
+// forEachVersion runs a test against every version, in parallel.
+func forEachVersion(t *testing.T, test func(t *testing.T, version string, server *pgserver.Server)) {
+	t.Helper()
+	t.Parallel()
 	for _, version := range versions() {
 		t.Run(version, func(t *testing.T) {
 			t.Parallel()
-			server, err := pgserver.Start(t.Context(), version)
+			server, err := servers[version]()
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = server.Stop() })
-			testInspect(t, version, server)
+			test(t, version, server)
 		})
 	}
 }
+
+func TestInspect(t *testing.T) { forEachVersion(t, testInspect) }
 
 func testInspect(t *testing.T, version string, server *pgserver.Server) {
 	otherCA, err := pgserver.NewCA()
@@ -137,6 +160,9 @@ func testInspect(t *testing.T, version string, server *pgserver.Server) {
 				Password:            tt.password,
 				MaintenanceDatabase: "postgres",
 			})
+			if err != nil && !errors.Is(err, engine.ErrAuthentication) && !errors.Is(err, engine.ErrConnection) {
+				t.Errorf("error is not classified: %v", err)
+			}
 			got := ok
 			if errors.Is(err, engine.ErrAuthentication) {
 				got = authError

@@ -226,17 +226,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	access := controller.ServerAccess{
+		Client:            mgr.GetClient(),
+		Engines:           engines,
+		OperatorNamespace: operatorNamespace,
+	}
 	if err := (&controller.DatabaseServerReconciler{
-		Client:   mgr.GetClient(),
-		Recorder: mgr.GetEventRecorder("databaseserver"),
-		Engines:  engines,
+		ServerAccess: access,
+		Recorder:     mgr.GetEventRecorder("databaseserver"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "databaseserver")
 		os.Exit(1)
 	}
 	if err := (&controller.DatabaseReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		ServerAccess: access,
+		Recorder:     mgr.GetEventRecorder("database"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "database")
 		os.Exit(1)
@@ -249,17 +253,15 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.ClusterDatabaseServerReconciler{
-		Client:            mgr.GetClient(),
-		Recorder:          mgr.GetEventRecorder("clusterdatabaseserver"),
-		Engines:           engines,
-		OperatorNamespace: operatorNamespace,
+		ServerAccess: access,
+		Recorder:     mgr.GetEventRecorder("clusterdatabaseserver"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "clusterdatabaseserver")
 		os.Exit(1)
 	}
 	if err := (&controller.ClusterDatabaseReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		ServerAccess: access,
+		Recorder:     mgr.GetEventRecorder("clusterdatabase"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "clusterdatabase")
 		os.Exit(1)

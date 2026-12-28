@@ -262,6 +262,7 @@ var _ = Describe("Database", func() {
 		Entry("server", func(d *Database) { d.Spec.ServerRef.Name = otherName }, "serverRef is immutable"),
 		Entry("adding a name", func(d *Database) { d.Spec.Name = otherName }, "name is immutable"),
 		Entry("encoding", func(d *Database) { d.Spec.PostgreSQL.Encoding = "LATIN1" }, "encoding is immutable"),
+		Entry("adding an owner role", func(d *Database) { d.Spec.PostgreSQL.OwnerRole = "app" }, "ownerRole is immutable"),
 		Entry("removing the encoding", func(d *Database) { d.Spec.PostgreSQL = nil }, "encoding is immutable"),
 		Entry("adding a schema", func(d *Database) { d.Spec.PostgreSQL.Schemas = []string{"app"} }, ""),
 		Entry("deletion policy", func(d *Database) { d.Spec.DeletionPolicy = DeletionPolicyDelete }, ""),

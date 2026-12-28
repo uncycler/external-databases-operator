@@ -1,6 +1,7 @@
 # Design
 
-Status: agreed on 2026-12-28. Only the PostgreSQL server check is implemented so far.
+Status: agreed on 2026-12-28. For now, the operator checks
+PostgreSQL servers and manages databases on them. Users come next.
 
 ## Purpose
 
@@ -166,6 +167,10 @@ connections may fail until the pod reads the updated Secret.
 ## Lifecycle
 
 - **Existing objects:** never taken over unless the resource opts in to adoption.
+- **Proof of ownership:** the resource's ID is stored on the server, on PostgreSQL
+  in the comment of the owner role. It is written before the database is created.
+  Nothing without the right ID is ever changed or dropped, even if the status of
+  the resource is lost or wrong.
 - **Drift:** permissions are checked every 10 minutes by default, configurable per
   server, and manual changes are reverted.
 - **Deleting a database:** the default is `Retain`. Dropping data requires
@@ -175,8 +180,12 @@ connections may fail until the pod reads the updated Secret.
   the operator creates per database, then the user is dropped. If the transfer
   fails, the user stays blocked and the status explains why.
 - **Dependents:** a finalizer blocks deletion of a server or database that is
-  still referenced, and the status lists the dependents. An annotation forces
-  removal without database cleanup when a server is permanently gone.
+  still referenced, and the status lists the dependents. The annotation
+  `external-databases.mautadine.com/force-delete: "true"` removes a resource
+  without waiting or cleaning up, for a server that is permanently gone.
+- **Deleting a namespace:** Kubernetes may remove the admin Secret first, so
+  resources that still need cleanup on the server get stuck. Delete them before
+  the namespace, or force their removal.
 
 ## Operations
 

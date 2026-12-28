@@ -12,6 +12,14 @@ rules:
   verbs:
   - get
 - apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
   - events.k8s.io
   resources:
   - events
@@ -22,24 +30,14 @@ rules:
   - external-databases.mautadine.com
   resources:
   - clusterdatabases
+  - clusterdatabaseservers
   - databases
-  - databaseusers
+  - databaseservers
   verbs:
-  - create
-  - delete
   - get
   - list
   - patch
-  - update
   - watch
-- apiGroups:
-  - external-databases.mautadine.com
-  resources:
-  - clusterdatabases/finalizers
-  - databases/finalizers
-  - databaseusers/finalizers
-  verbs:
-  - update
 - apiGroups:
   - external-databases.mautadine.com
   resources:
@@ -55,9 +53,18 @@ rules:
 - apiGroups:
   - external-databases.mautadine.com
   resources:
-  - clusterdatabaseservers
-  - databaseservers
+  - databaseusers
   verbs:
+  - create
+  - delete
   - get
   - list
+  - patch
+  - update
   - watch
+- apiGroups:
+  - external-databases.mautadine.com
+  resources:
+  - databaseusers/finalizers
+  verbs:
+  - update

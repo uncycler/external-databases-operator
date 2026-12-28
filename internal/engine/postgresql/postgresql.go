@@ -48,7 +48,7 @@ var _ engine.Engine = Engine{}
 
 // Inspect implements engine.Engine.
 func (Engine) Inspect(ctx context.Context, cfg engine.Config) (engine.ServerInfo, error) {
-	conn, err := connect(ctx, cfg)
+	conn, err := connect(ctx, cfg, cfg.MaintenanceDatabase)
 	if err != nil {
 		return engine.ServerInfo{}, err
 	}
@@ -74,9 +74,10 @@ func (Engine) Inspect(ctx context.Context, cfg engine.Config) (engine.ServerInfo
 	return info, nil
 }
 
-func connect(ctx context.Context, cfg engine.Config) (*pgx.Conn, error) {
+func connect(ctx context.Context, cfg engine.Config, database string) (*pgx.Conn, error) {
 	if len(cfg.Endpoints) != 1 {
-		return nil, fmt.Errorf("PostgreSQL needs exactly one endpoint, got %d", len(cfg.Endpoints))
+		return nil, fmt.Errorf("%w: PostgreSQL needs exactly one endpoint, got %d",
+			engine.ErrConnection, len(cfg.Endpoints))
 	}
 	endpoint := cfg.Endpoints[0]
 
@@ -84,17 +85,21 @@ func connect(ctx context.Context, cfg engine.Config) (*pgx.Conn, error) {
 	// ~/.pgpass. Everything that matters is overwritten below so that they have no effect.
 	pgxCfg, err := pgx.ParseConfig("sslmode=disable")
 	if err != nil {
-		return nil, fmt.Errorf("preparing connection: %w", err)
+		return nil, fmt.Errorf("%w: %w", engine.ErrConnection, err)
 	}
 	pgxCfg.Host = endpoint.Host
 	pgxCfg.Port = defaultPort
 	if endpoint.Port != 0 {
 		pgxCfg.Port = uint16(endpoint.Port)
 	}
-	pgxCfg.Database = cfg.MaintenanceDatabase
+	pgxCfg.Database = database
 	pgxCfg.User = cfg.Username
 	pgxCfg.Password = cfg.Password
-	pgxCfg.RuntimeParams = map[string]string{"application_name": applicationName}
+	pgxCfg.RuntimeParams = map[string]string{
+		"application_name": applicationName,
+		// Users of a database could otherwise plant objects that the operator would run as admin.
+		"search_path": "pg_catalog",
+	}
 	// Fallbacks would let pgx retry with weaker transport settings.
 	pgxCfg.Fallbacks = nil
 	pgxCfg.ValidateConnect = nil
@@ -109,7 +114,7 @@ func connect(ctx context.Context, cfg engine.Config) (*pgx.Conn, error) {
 		if isAuthError(err) {
 			return nil, fmt.Errorf("%w: %w", engine.ErrAuthentication, err)
 		}
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", engine.ErrConnection, err)
 	}
 	return conn, nil
 }

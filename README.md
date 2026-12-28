@@ -3,8 +3,8 @@
 A Kubernetes operator that manages databases, users and permissions on database
 servers it does not run, and delivers credentials that pods can mount directly.
 
-> **Status: early development.** The operator can check that a PostgreSQL
-> server is manageable. It does not create databases or users yet.
+> **Status: early development.** The operator can check PostgreSQL servers and
+> manage databases on them. It does not create users yet.
 
 ## Goals
 

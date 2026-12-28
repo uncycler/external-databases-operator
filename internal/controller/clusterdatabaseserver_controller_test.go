@@ -40,10 +40,8 @@ var _ = Describe("ClusterDatabaseServer controller", func() {
 		Expect(k8sClient.Create(ctx, server)).To(Succeed())
 
 		reconciler := &ClusterDatabaseServerReconciler{
-			Client:            k8sClient,
-			Recorder:          events.NewFakeRecorder(10),
-			Engines:           testEngines,
-			OperatorNamespace: operatorNamespace,
+			ServerAccess: testAccess(operatorNamespace),
+			Recorder:     events.NewFakeRecorder(10),
 		}
 		key := client.ObjectKeyFromObject(server)
 		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})

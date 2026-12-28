@@ -19,45 +19,65 @@ package controller
 import (
 	"context"
 
-	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 )
 
-// ClusterDatabaseReconciler reconciles a ClusterDatabase object
+// ClusterDatabaseReconciler creates, updates and drops the databases described by ClusterDatabase resources.
 type ClusterDatabaseReconciler struct {
-	client.Client
-	Scheme *runtime.Scheme
+	ServerAccess
+	Recorder events.EventRecorder
 }
 
-// +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=clusterdatabases,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=clusterdatabases,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=clusterdatabases/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=clusterdatabases/finalizers,verbs=update
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the ClusterDatabase object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
+// Reconcile makes the database on the server match the resource.
 func (r *ClusterDatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = logf.FromContext(ctx)
+	db := &externaldatabasesv1alpha1.ClusterDatabase{}
+	if err := r.Get(ctx, req.NamespacedName, db); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	manager := &databaseManager{ServerAccess: r.ServerAccess, Recorder: r.Recorder}
+	return manager.reconcile(ctx, databaseResource{
+		Object:     db,
+		kind:       kindClusterDatabase,
+		serverKind: kindClusterDatabaseServer,
+		serverName: db.Spec.ServerRef.Name,
+		params:     &db.Spec.DatabaseParameters,
+		status:     &db.Status,
+	})
+}
 
-	// TODO(user): your logic here
-
-	return ctrl.Result{}, nil
+// onServer returns the databases to look at again when a server appears or changes.
+func (r *ClusterDatabaseReconciler) onServer(ctx context.Context, server client.Object) []reconcile.Request {
+	databases := &externaldatabasesv1alpha1.ClusterDatabaseList{}
+	if err := r.List(ctx, databases); err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to list databases")
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range databases.Items {
+		if databases.Items[i].Spec.ServerRef.Name == server.GetName() {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&databases.Items[i])})
+		}
+	}
+	return requests
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *ClusterDatabaseReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&externaldatabasesv1alpha1.ClusterDatabase{}).
+		For(&externaldatabasesv1alpha1.ClusterDatabase{}, builder.WithPredicates(changed())).
+		Watches(&externaldatabasesv1alpha1.ClusterDatabaseServer{},
+			handler.EnqueueRequestsFromMapFunc(r.onServer), builder.WithPredicates(changed())).
 		Named("clusterdatabase").
 		Complete(r)
 }

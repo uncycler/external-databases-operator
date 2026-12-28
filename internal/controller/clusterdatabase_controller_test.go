@@ -17,73 +17,62 @@ limitations under the License.
 package controller
 
 import (
-	"context"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 )
 
-var _ = Describe("ClusterDatabase Controller", func() {
-	Context("When reconciling a resource", func() {
-		const (
-			resourceName      = "test-resource"
-			resourceNamespace = "default"
-		)
+var _ = Describe("ClusterDatabase controller", func() {
+	It("creates and drops a database, and keeps its server until then", func() {
+		operatorNamespace := newNamespace()
+		name := "cluster-" + operatorNamespace
+		access, recorder := testAccess(operatorNamespace), events.NewFakeRecorder(20)
+		databases := &ClusterDatabaseReconciler{ServerAccess: access, Recorder: recorder}
+		servers := &ClusterDatabaseServerReconciler{ServerAccess: access, Recorder: recorder}
+		request := reconcile.Request{NamespacedName: client.ObjectKey{Name: name}}
 
-		ctx := context.Background()
-
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: resourceNamespace,
+		// Cluster-wide databases do not need allowedNamespaces, which is about namespaced resources.
+		server := &externaldatabasesv1alpha1.ClusterDatabaseServer{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec:       externaldatabasesv1alpha1.ClusterDatabaseServerSpec{DatabaseServerSpec: validServerSpec()},
 		}
-		clusterdatabase := &externaldatabasesv1alpha1.ClusterDatabase{}
-
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind ClusterDatabase")
-			err := k8sClient.Get(ctx, typeNamespacedName, clusterdatabase)
-			if err != nil && errors.IsNotFound(err) {
-				resource := &externaldatabasesv1alpha1.ClusterDatabase{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: resourceNamespace,
-					},
-					Spec: externaldatabasesv1alpha1.ClusterDatabaseSpec{
-						ServerRef: externaldatabasesv1alpha1.ClusterServerReference{Name: "pg"},
-					},
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			}
-		})
-
-		AfterEach(func() {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			resource := &externaldatabasesv1alpha1.ClusterDatabase{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
+		db := &externaldatabasesv1alpha1.ClusterDatabase{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec: externaldatabasesv1alpha1.ClusterDatabaseSpec{
+				ServerRef: externaldatabasesv1alpha1.ClusterServerReference{Name: name},
+				DatabaseParameters: externaldatabasesv1alpha1.DatabaseParameters{
+					DeletionPolicy: externaldatabasesv1alpha1.DeletionPolicyDelete,
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, server)).To(Succeed())
+		Expect(k8sClient.Create(ctx, db)).To(Succeed())
+		for _, reconciler := range []reconcile.Reconciler{servers, databases} {
+			_, err := reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(k8sClient.Get(ctx, request.NamespacedName, db)).To(Succeed())
+		Expect(readyReason(db.Status.Conditions)).To(Equal(reasonAvailable), "%+v", db.Status.Conditions)
+		Expect(databaseExists(name)).To(BeTrue())
 
-			By("Cleanup the specific resource instance ClusterDatabase")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &ClusterDatabaseReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
+		Expect(k8sClient.Delete(ctx, server)).To(Succeed())
+		_, err := servers.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, request.NamespacedName, server)).To(Succeed())
+		Expect(readyReason(server.Status.Conditions)).To(Equal(reasonDependentsExist))
 
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
+		Expect(k8sClient.Delete(ctx, db)).To(Succeed())
+		for _, reconciler := range []reconcile.Reconciler{databases, servers} {
+			_, err := reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
-			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
-			// Example: If you expect a certain status condition after reconciliation, verify it here.
-		})
+		}
+		Expect(databaseExists(name)).To(BeFalse())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, request.NamespacedName, server))).To(BeTrue())
 	})
 })

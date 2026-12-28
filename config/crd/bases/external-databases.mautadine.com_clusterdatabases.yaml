@@ -193,7 +193,7 @@ spec:
                   ownerRole:
                     description: |-
                       ownerRole is the role without login that owns the database and the objects of removed users.
-                      Defaults to a name derived from the database name.
+                      Defaults to <database>_owner, shortened with a hash when it is too long.
                     maxLength: 63
                     minLength: 1
                     pattern: ^[A-Za-z0-9_][A-Za-z0-9_-]*$
@@ -249,6 +249,10 @@ spec:
               rule: '(has(self.postgresql) && has(self.postgresql.ctype) ? self.postgresql.ctype
                 : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.ctype)
                 ? oldSelf.postgresql.ctype : "")'
+            - message: ownerRole is immutable
+              rule: '(has(self.postgresql) && has(self.postgresql.ownerRole) ? self.postgresql.ownerRole
+                : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.ownerRole)
+                ? oldSelf.postgresql.ownerRole : "")'
           status:
             description: status defines the observed state of ClusterDatabase
             properties:

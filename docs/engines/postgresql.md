@@ -57,3 +57,51 @@ kubectl describe databaseserver <name>
 
 A failed check is repeated every minute, so a fix shows up without changing the
 resource.
+
+## What happens to a database
+
+For each `Database` or `ClusterDatabase`, the operator creates:
+
+- a role without login, named `<database>_owner` by default, that owns the
+  database. Its comment holds the ID of the resource. **Do not remove that
+  text**: it is how the operator recognises its own databases.
+- the database, from `template0`. Changes made to `template1` do not apply.
+- the listed schemas and extensions. Without a superuser, only extensions that
+  PostgreSQL marks as trusted can be installed.
+
+New databases do not accept connections from every role, unlike PostgreSQL's
+default. Removing a schema or an extension from the resource does not drop it.
+
+If someone drops the database by hand, the operator creates it again, empty.
+
+### Adopting an existing database
+
+Set `adoptionPolicy: Adopt`. The owner role becomes the owner of the database,
+and the previous owner becomes a member of it, so applications keep working.
+Access for other roles and the tables themselves are not changed.
+
+An admin role that is not a superuser needs the previous owner's rights first:
+
+```sql
+GRANT previous_owner TO external_databases_operator;
+```
+
+### Deleting a database
+
+By default, deleting the resource keeps the database. With
+`deletionPolicy: Delete`, the database and its data are dropped, but only when:
+
+- the resource owns it
+- no `DatabaseUser` refers to it
+- nobody is connected to it
+
+| `Ready` reason | Meaning |
+|---|---|
+| `AlreadyExists` | The database or its owner role exists, and adoption was not requested |
+| `OwnershipLost` | Another resource took the database over |
+| `SettingsMismatch` | The existing database has another encoding or locale |
+| `NotAllowed` | The database or role must not be managed, such as a template |
+| `ServerNotFound`, `ServerDeleting` | The referenced server is missing or being deleted |
+| `NamespaceNotAllowed` | The server's `allowedNamespaces` does not include the namespace |
+| `DependentsExist` | Deletion waits for the resources in the message |
+| `OperationFailed` | PostgreSQL refused a statement, see the message |

@@ -24,6 +24,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -31,6 +32,7 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -45,6 +47,7 @@ const (
 	LimitedUser = "limited"
 	// PlaintextUser may only connect without TLS.
 	PlaintextUser = "plaintext"
+	SuperUser     = "postgres"
 	Password      = "test-password"
 )
 
@@ -130,6 +133,48 @@ func Start(ctx context.Context, version string) (*Server, error) {
 	}
 	s.Port = int32(port.Num())
 	return s, nil
+}
+
+// Connect opens a connection to a database, as a user that logs in with Password.
+func (s *Server) Connect(ctx context.Context, user, database string) (*pgx.Conn, error) {
+	cfg, err := pgx.ParseConfig("sslmode=disable")
+	if err != nil {
+		return nil, err
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(s.CA.PEM)
+	cfg.Host, cfg.Port = s.Host, uint16(s.Port)
+	cfg.User, cfg.Password, cfg.Database = user, Password, database
+	cfg.TLSConfig = &tls.Config{RootCAs: roots, ServerName: s.Host, MinVersion: tls.VersionTLS12}
+	cfg.Fallbacks = nil
+	return pgx.ConnectConfig(ctx, cfg)
+}
+
+// Exec runs statements as a superuser.
+func (s *Server) Exec(ctx context.Context, database string, statements ...string) error {
+	conn, err := s.Connect(ctx, SuperUser, database)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	for _, statement := range statements {
+		if _, err := conn.Exec(ctx, statement); err != nil {
+			return fmt.Errorf("%s: %w", statement, err)
+		}
+	}
+	return nil
+}
+
+// QueryBool evaluates an expression as a superuser.
+func (s *Server) QueryBool(ctx context.Context, database, expression string, args ...any) (bool, error) {
+	conn, err := s.Connect(ctx, SuperUser, database)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	var result bool
+	err = conn.QueryRow(ctx, "SELECT "+expression, args...).Scan(&result)
+	return result, err
 }
 
 // Stop removes the server.

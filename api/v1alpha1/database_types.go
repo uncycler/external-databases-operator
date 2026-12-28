@@ -45,7 +45,7 @@ type PostgreSQLExtension struct {
 // PostgreSQLDatabase holds settings that only apply to PostgreSQL.
 type PostgreSQLDatabase struct {
 	// ownerRole is the role without login that owns the database and the objects of removed users.
-	// Defaults to a name derived from the database name.
+	// Defaults to <database>_owner, shortened with a hash when it is too long.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_][A-Za-z0-9_-]*$`
@@ -93,6 +93,7 @@ type PostgreSQLDatabase struct {
 // +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.encoding) ? self.postgresql.encoding : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.encoding) ? oldSelf.postgresql.encoding : "")`,message="encoding is immutable"
 // +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.collate) ? self.postgresql.collate : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.collate) ? oldSelf.postgresql.collate : "")`,message="collate is immutable"
 // +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.ctype) ? self.postgresql.ctype : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.ctype) ? oldSelf.postgresql.ctype : "")`,message="ctype is immutable"
+// +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.ownerRole) ? self.postgresql.ownerRole : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.ownerRole) ? oldSelf.postgresql.ownerRole : "")`,message="ownerRole is immutable"
 type DatabaseParameters struct {
 	// name of the database on the server. Defaults to the name of the resource.
 	// +kubebuilder:validation:MinLength=1
