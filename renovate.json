@@ -8,6 +8,9 @@
     "customManagers:makefileVersions"
   ],
   "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "groupName": "security fixes"
+  },
   "separateMinorPatch": true,
   "platformAutomerge": false,
   "postUpdateOptions": ["gomodTidy"],
@@ -22,6 +25,27 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "One pull request for Go libraries. Fix releases stay apart from minor releases, because they are automerged.",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "Go modules"
+    },
+    {
+      "description": "The Kubernetes libraries only work together in matching versions.",
+      "matchPackageNames": ["k8s.io/**", "sigs.k8s.io/controller-runtime"],
+      "groupName": "Kubernetes"
+    },
+    {
+      "description": "One pull request for GitHub Actions, and one for their major versions.",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "description": "One pull request for the tools of the Makefile, except controller-tools.",
+      "matchPackageNames": ["github.com/golangci/golangci-lint/v2", "sigs.k8s.io/kustomize/kustomize/v5"],
+      "groupName": "build tools"
+    },
     {
       "description": "Automerge fix releases once CI passes. The release age leaves time for a broken or compromised release to be pulled.",
       "matchUpdateTypes": ["patch"],
