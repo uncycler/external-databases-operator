@@ -61,17 +61,27 @@ const (
 	passwordOverlap = time.Hour
 )
 
-const mysqlScheme = "mysql"
+const (
+	postgresqlScheme = "postgresql"
+	mysqlScheme      = "mysql"
+	redisScheme      = "redis"
+)
 
-// clientSettings is what clients need to know about each engine.
+// clientSettings is what differs between engines for clients.
 var clientSettings = map[externaldatabasesv1alpha1.Engine]struct {
 	// name is the type in the Secret.
 	name, scheme string
 	port         int32
+	// databases is set when users get access to databases.
+	databases bool
+	// twoPasswords is set when the previous password can keep working for a while.
+	twoPasswords bool
 }{
-	externaldatabasesv1alpha1.EnginePostgreSQL: {"postgresql", "postgresql", 5432},
-	externaldatabasesv1alpha1.EngineMySQL:      {mysqlScheme, mysqlScheme, 3306},
-	externaldatabasesv1alpha1.EngineMariaDB:    {"mariadb", mysqlScheme, 3306},
+	externaldatabasesv1alpha1.EnginePostgreSQL: {name: postgresqlScheme, scheme: postgresqlScheme, port: 5432, databases: true},
+	externaldatabasesv1alpha1.EngineMySQL:      {name: mysqlScheme, scheme: mysqlScheme, port: 3306, databases: true, twoPasswords: true},
+	externaldatabasesv1alpha1.EngineMariaDB:    {name: "mariadb", scheme: mysqlScheme, port: 3306, databases: true},
+	externaldatabasesv1alpha1.EngineRedis:      {name: redisScheme, scheme: redisScheme, port: 6379, twoPasswords: true},
+	externaldatabasesv1alpha1.EngineValkey:     {name: "valkey", scheme: redisScheme, port: 6379, twoPasswords: true},
 }
 
 // generatedPassword matches what newPassword returns. Anything else in the Secret was put there by
@@ -97,16 +107,23 @@ type credentials struct {
 
 // data returns the content of the Secret. The templates see the standard keys.
 func (c credentials) data(templates map[string]string) (map[string][]byte, error) {
-	endpoint := c.server.Endpoints[0]
 	settings := clientSettings[c.server.Engine]
-	port := settings.port
-	if endpoint.Port != nil {
-		port = *endpoint.Port
+	addresses := make([]string, 0, len(c.server.Endpoints))
+	for _, endpoint := range c.server.Endpoints {
+		port := settings.port
+		if endpoint.Port != nil {
+			port = *endpoint.Port
+		}
+		addresses = append(addresses, net.JoinHostPort(endpoint.Host, strconv.Itoa(int(port))))
+	}
+	host, port, err := net.SplitHostPort(addresses[0])
+	if err != nil {
+		return nil, problemf(reasonInvalidConfiguration, "invalid endpoint: %w", err)
 	}
 	values := map[string]string{
 		"type":     settings.name,
-		"host":     endpoint.Host,
-		"port":     strconv.Itoa(int(port)),
+		"host":     host,
+		"port":     port,
 		"username": c.username,
 	}
 	userInfo := url.User(c.username)
@@ -128,7 +145,7 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 	uri := url.URL{
 		Scheme: settings.scheme,
 		User:   userInfo,
-		Host:   net.JoinHostPort(endpoint.Host, values["port"]),
+		Host:   addresses[0],
 	}
 	// MySQL clients have no common name for this setting, and some refuse those they do not know.
 	if c.server.Engine == externaldatabasesv1alpha1.EnginePostgreSQL {
@@ -137,7 +154,15 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 	if c.database != "" {
 		values["database"] = c.database
 	}
-	uri.Path = "/" + cmp.Or(c.database, c.maintenance)
+	if settings.databases {
+		uri.Path = "/" + cmp.Or(c.database, c.maintenance)
+	}
+	if settings.scheme == redisScheme && sslMode != "disable" {
+		uri.Scheme = "rediss"
+	}
+	if len(addresses) > 1 {
+		values["endpoints"] = strings.Join(addresses, ",")
+	}
 	values["uri"] = uri.String()
 	if c.ca != nil {
 		values[keyCACert] = string(c.ca)

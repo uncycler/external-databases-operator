@@ -211,7 +211,7 @@ func (e Engine) SetCredentials(
 }
 
 // ForgetOldPassword implements engine.Engine.
-func (e Engine) ForgetOldPassword(ctx context.Context, cfg engine.Config, username string) error {
+func (e Engine) ForgetOldPassword(ctx context.Context, cfg engine.Config, username, _ string) error {
 	if e.MariaDB {
 		return nil
 	}

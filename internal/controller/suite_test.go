@@ -36,6 +36,7 @@ import (
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 	"github.com/uncycler/external-databases-operator/test/mysqlserver"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
+	"github.com/uncycler/external-databases-operator/test/redisserver"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -51,6 +52,8 @@ var (
 	pg        *pgserver.Server
 	my        *mysqlserver.Server
 	maria     *mysqlserver.Server
+
+	redisServer, valkeyServer *redisserver.Server
 )
 
 func TestControllers(t *testing.T) {
@@ -75,6 +78,8 @@ var _ = BeforeSuite(func() {
 	servers.Go(func() (err error) { pg, err = pgserver.Start(serversCtx, "18"); return err })
 	servers.Go(func() (err error) { my, err = mysqlserver.Start(serversCtx, "mysql:8.4"); return err })
 	servers.Go(func() (err error) { maria, err = mysqlserver.Start(serversCtx, "mariadb:11.4"); return err })
+	servers.Go(func() (err error) { redisServer, err = redisserver.Start(serversCtx, "redis:8.12"); return err })
+	servers.Go(func() (err error) { valkeyServer, err = redisserver.Start(serversCtx, "valkey/valkey:9.2"); return err })
 	Expect(servers.Wait()).To(Succeed())
 
 	By("bootstrapping test environment")
@@ -105,6 +110,11 @@ var _ = AfterSuite(func() {
 		Expect(pg.Stop()).To(Succeed())
 	}
 	for _, server := range []*mysqlserver.Server{my, maria} {
+		if server != nil {
+			Expect(server.Stop()).To(Succeed())
+		}
+	}
+	for _, server := range []*redisserver.Server{redisServer, valkeyServer} {
 		if server != nil {
 			Expect(server.Stop()).To(Succeed())
 		}

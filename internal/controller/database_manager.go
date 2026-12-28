@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -146,7 +147,8 @@ func (r *databaseManager) ensure(
 	if err != nil {
 		return fail(server, err)
 	}
-	if err := checkEngineBlocks(server.spec.Engine, db.params.PostgreSQL != nil, db.params.MySQL != nil); err != nil {
+	if err := checkEngineBlocks(server.spec.Engine,
+		postgreSQLBlock(db.params.PostgreSQL != nil), mySQLBlock(db.params.MySQL != nil)); err != nil {
 		return fail(server, err)
 	}
 	desired = db.desired(server.spec.Engine)
@@ -232,13 +234,35 @@ func (r *databaseManager) release(ctx context.Context, db databaseResource, even
 	return nil
 }
 
+// engineBlock is a part of a resource that only applies to some engines.
+type engineBlock struct {
+	name    string
+	present bool
+	engines []externaldatabasesv1alpha1.Engine
+}
+
+func postgreSQLBlock(present bool) engineBlock {
+	return engineBlock{postgresqlScheme, present, []externaldatabasesv1alpha1.Engine{externaldatabasesv1alpha1.EnginePostgreSQL}}
+}
+
+func mySQLBlock(present bool) engineBlock {
+	return engineBlock{"mysql", present, []externaldatabasesv1alpha1.Engine{
+		externaldatabasesv1alpha1.EngineMySQL, externaldatabasesv1alpha1.EngineMariaDB,
+	}}
+}
+
+func redisBlock(present bool) engineBlock {
+	return engineBlock{"redis", present, []externaldatabasesv1alpha1.Engine{
+		externaldatabasesv1alpha1.EngineRedis, externaldatabasesv1alpha1.EngineValkey,
+	}}
+}
+
 // checkEngineBlocks refuses settings for another engine than that of the server.
-func checkEngineBlocks(kind externaldatabasesv1alpha1.Engine, hasPostgreSQL, hasMySQL bool) error {
-	switch {
-	case hasPostgreSQL && kind != externaldatabasesv1alpha1.EnginePostgreSQL:
-		return problemf(reasonInvalidConfiguration, "the postgresql settings do not apply to a %s server", kind)
-	case hasMySQL && kind == externaldatabasesv1alpha1.EnginePostgreSQL:
-		return problemf(reasonInvalidConfiguration, "the mysql settings do not apply to a %s server", kind)
+func checkEngineBlocks(kind externaldatabasesv1alpha1.Engine, blocks ...engineBlock) error {
+	for _, block := range blocks {
+		if block.present && !slices.Contains(block.engines, kind) {
+			return problemf(reasonInvalidConfiguration, "the %s settings do not apply to a %s server", block.name, kind)
+		}
 	}
 	return nil
 }

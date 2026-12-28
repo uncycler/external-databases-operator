@@ -32,8 +32,11 @@ const (
 	ConditionPermissionsApplied = "PermissionsApplied"
 	// ConditionCredentialsReady reports whether the credentials Secret is up to date.
 	ConditionCredentialsReady = "CredentialsReady"
-	// ConditionInsecure is true while a server is used without TLS or without verifying its certificate.
+	// ConditionInsecure is true while a server is used without TLS or without verifying its certificate,
+	// or lets anyone in.
 	ConditionInsecure = "Insecure"
+	// ConditionUsersLostOnRestart is true while a server does not store its users.
+	ConditionUsersLostOnRestart = "UsersLostOnRestart"
 )
 
 const (
@@ -47,13 +50,15 @@ const (
 )
 
 // Engine is a supported database engine.
-// +kubebuilder:validation:Enum=PostgreSQL;MySQL;MariaDB
+// +kubebuilder:validation:Enum=PostgreSQL;MySQL;MariaDB;Redis;Valkey
 type Engine string
 
 const (
 	EnginePostgreSQL Engine = "PostgreSQL"
 	EngineMySQL      Engine = "MySQL"
 	EngineMariaDB    Engine = "MariaDB"
+	EngineRedis      Engine = "Redis"
+	EngineValkey     Engine = "Valkey"
 )
 
 // AuthMethod is a way of authenticating to a server.

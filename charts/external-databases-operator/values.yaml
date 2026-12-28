@@ -11,7 +11,7 @@ imagePullSecrets: []
 replicas: 2
 
 # Database engines to enable.
-engines: [PostgreSQL, MySQL, MariaDB]
+engines: [PostgreSQL, MySQL, MariaDB, Redis, Valkey]
 
 # Where the operator may read and write Secrets, and read ConfigMaps. Its own namespace is always
 # included. With clusterWide: false, list every namespace that holds a DatabaseServer or DatabaseUser.

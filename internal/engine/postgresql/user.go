@@ -349,7 +349,7 @@ func (Engine) SetCredentials(
 }
 
 // ForgetOldPassword implements engine.Engine. PostgreSQL never keeps an old password.
-func (Engine) ForgetOldPassword(context.Context, engine.Config, string) error { return nil }
+func (Engine) ForgetOldPassword(context.Context, engine.Config, string, string) error { return nil }
 
 // scramVerifier hashes a password the way PostgreSQL stores it, see RFC 5803. The password must be
 // ASCII, which needs no normalisation.

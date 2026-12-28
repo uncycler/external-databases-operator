@@ -221,13 +221,53 @@ type CredentialsSecret struct {
 	// templates adds keys to the Secret. Each value is a Go template that can use the standard keys.
 	// +kubebuilder:validation:MaxProperties=32
 	// +kubebuilder:validation:XValidation:rule="self.all(k, size(k) <= 253 && k.matches('^[-._a-zA-Z0-9]+$'))",message="template names must be valid Secret keys"
-	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k in ['type', 'host', 'port', 'username', 'password', 'database', 'uri', 'ca.crt', 'tls.crt', 'tls.key', 'tls.pem', 'keystore.p12', 'keystore.password']))",message="templates cannot replace standard keys"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k in ['type', 'host', 'port', 'username', 'password', 'database', 'uri', 'endpoints', 'ca.crt', 'tls.crt', 'tls.key', 'tls.pem', 'keystore.p12', 'keystore.password']))",message="templates cannot replace standard keys"
 	// +optional
 	Templates map[string]string `json:"templates,omitempty"`
 }
 
+// RedisCommandRule allows or refuses a command, a subcommand or a category, such as +info, -config|get
+// or -@scripting.
+// +kubebuilder:validation:MaxLength=128
+// +kubebuilder:validation:Pattern=`^[+-](@[a-z]+|[a-z][a-z0-9._-]*(\|[a-z0-9-]+)?)$`
+type RedisCommandRule string
+
+// RedisPattern is a pattern of key or channel names, such as shop:*.
+// +kubebuilder:validation:MinLength=1
+// +kubebuilder:validation:MaxLength=256
+// +kubebuilder:validation:Pattern=`^[^\s]+$`
+type RedisPattern string
+
+// RedisUser holds Redis and Valkey permissions.
+type RedisUser struct {
+	// access is the permission preset. ReadOnly reads, ReadWrite also changes keys, and Owner can run every
+	// command that does not affect the server or the keys of others.
+	// +required
+	Access AccessLevel `json:"access"`
+
+	// keys are patterns of the keys the user can use. Every key matches *.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	// +required
+	Keys []RedisPattern `json:"keys"`
+
+	// channels are patterns of the pub/sub channels the user can use. None by default.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	// +optional
+	Channels []RedisPattern `json:"channels,omitempty"`
+
+	// commands refine the preset, in this order. Commands that administer the server are never allowed.
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.all(c, !(c in ['+@all', '+@admin', '+@dangerous']))",message="+@all, +@admin and +@dangerous are not allowed, name the commands instead"
+	// +listType=atomic
+	// +optional
+	Commands []RedisCommandRule `json:"commands,omitempty"`
+}
+
 // DatabaseUserSpec defines a user, its permissions and its credentials.
-// +kubebuilder:validation:XValidation:rule="!(has(self.postgresql) && has(self.mysql))",message="only one engine block is allowed"
+// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis)].filter(b, b).size() <= 1",message="only one engine block is allowed"
 type DatabaseUserSpec struct {
 	// serverRef is the server that holds the user.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="serverRef is immutable"
@@ -275,6 +315,10 @@ type DatabaseUserSpec struct {
 	// mysql holds native MySQL and MariaDB permissions.
 	// +optional
 	MySQL *MySQLUser `json:"mysql,omitempty"`
+
+	// redis holds Redis and Valkey permissions.
+	// +optional
+	Redis *RedisUser `json:"redis,omitempty"`
 
 	// secret configures the generated Secret.
 	// +optional

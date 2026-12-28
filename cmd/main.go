@@ -44,6 +44,7 @@ import (
 	"github.com/uncycler/external-databases-operator/internal/controller"
 	"github.com/uncycler/external-databases-operator/internal/engine/mysql"
 	"github.com/uncycler/external-databases-operator/internal/engine/postgresql"
+	"github.com/uncycler/external-databases-operator/internal/engine/redis"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -64,6 +65,8 @@ var availableEngines = controller.Engines{
 	externaldatabasesv1alpha1.EnginePostgreSQL: postgresql.Engine{},
 	externaldatabasesv1alpha1.EngineMySQL:      mysql.Engine{},
 	externaldatabasesv1alpha1.EngineMariaDB:    mysql.Engine{MariaDB: true},
+	externaldatabasesv1alpha1.EngineRedis:      redis.Engine{},
+	externaldatabasesv1alpha1.EngineValkey:     redis.Engine{Valkey: true},
 }
 
 // selectEngines returns the engines named in a comma-separated list.
@@ -113,7 +116,7 @@ func main() {
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
 	flag.StringVar(&operatorNamespace, "operator-namespace", os.Getenv("POD_NAMESPACE"),
 		"The namespace holding the Secrets and ConfigMaps of cluster-wide servers. Defaults to $POD_NAMESPACE.")
-	flag.StringVar(&engineNames, "engines", "PostgreSQL,MySQL,MariaDB",
+	flag.StringVar(&engineNames, "engines", "PostgreSQL,MySQL,MariaDB,Redis,Valkey",
 		"Comma-separated list of database engines to enable.")
 	opts := zap.Options{
 		Development: true,

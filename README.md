@@ -4,8 +4,9 @@ A Kubernetes operator that manages databases, users and permissions on database
 servers it does not run, and delivers credentials that pods can mount directly.
 
 > **Status: early development.** The operator manages databases and users on
-> PostgreSQL, MySQL and MariaDB, with passwords or client certificates (mTLS). The
-> API can still change between releases. MySQL and MariaDB are not in version 0.0.1.
+> PostgreSQL, MySQL and MariaDB, and users on Redis and Valkey, with passwords or client
+> certificates (mTLS). The API can still change between releases. Version 0.0.1 only has
+> PostgreSQL.
 
 ## Goals
 
@@ -73,8 +74,9 @@ metrics:
   ```
 
 - **Declare your first server, database and user**, as shown in the
-  [PostgreSQL](docs/engines/postgresql.md) and
-  [MySQL and MariaDB](docs/engines/mysql.md) guides.
+  [PostgreSQL](docs/engines/postgresql.md),
+  [MySQL and MariaDB](docs/engines/mysql.md), and
+  [Redis and Valkey](docs/engines/redis.md) guides.
 
 ### Upgrade
 
@@ -114,6 +116,7 @@ signatures, your own CA and metrics.
 - [Installation](docs/installation.md)
 - [PostgreSQL](docs/engines/postgresql.md)
 - [MySQL and MariaDB](docs/engines/mysql.md)
+- [Redis and Valkey](docs/engines/redis.md)
 - [Design](docs/design.md)
 - [Releasing](docs/releasing.md)
 

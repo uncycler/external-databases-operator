@@ -64,6 +64,8 @@ type Config struct {
 	// PasswordPlugin is how a MariaDB server checks the passwords of users. It is empty when no user has
 	// a password.
 	PasswordPlugin string
+	// ClientCertificates is set when users may log in with a certificate.
+	ClientCertificates bool
 }
 
 // ServerInfo describes a server the operator logged in to.
@@ -71,6 +73,10 @@ type ServerInfo struct {
 	Version string
 	// MissingPrivileges lists what the admin account lacks to manage databases and users.
 	MissingPrivileges []string
+	// OpenDefaultUser is set when anyone can use the server without credentials.
+	OpenDefaultUser bool
+	// UsersLostOnRestart is set when the server does not store its users.
+	UsersLostOnRestart bool
 }
 
 // Extension is an extension to install in a database.
@@ -145,6 +151,16 @@ type MySQLGrant struct {
 	Privileges []string
 }
 
+// RedisAccess is what a user may do on a Redis or Valkey server.
+type RedisAccess struct {
+	Level AccessLevel
+	// Keys and Channels are patterns.
+	Keys     []string
+	Channels []string
+	// Commands are ACL rules that refine the level, such as +info or -@scripting.
+	Commands []string
+}
+
 // Credentials is what a user logs in with: a password or a certificate.
 type Credentials struct {
 	Password string
@@ -168,6 +184,7 @@ type User struct {
 	PostgreSQLGrants   []PostgreSQLGrant
 	PostgreSQLMemberOf []string
 	MySQLGrants        []MySQLGrant
+	Redis              *RedisAccess
 }
 
 // UserState describes a user after EnsureUser.
@@ -201,8 +218,8 @@ type Engine interface {
 	// the same certificate changes nothing.
 	SetCredentials(ctx context.Context, cfg Config, username string, credentials Credentials) error
 
-	// ForgetOldPassword ends the use of a password that SetCredentials kept.
-	ForgetOldPassword(ctx context.Context, cfg Config, username string) error
+	// ForgetOldPassword ends the use of a password that SetCredentials kept. Only the given one stays.
+	ForgetOldPassword(ctx context.Context, cfg Config, username, password string) error
 
 	// CheckLogin logs in with the credentials in cfg, which are those of a user.
 	CheckLogin(ctx context.Context, cfg Config) error

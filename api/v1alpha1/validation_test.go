@@ -167,6 +167,9 @@ var _ = Describe("DatabaseServer", func() {
 		Entry("two MySQL endpoints", func(s *DatabaseServerSpec) {
 			s.Engine, s.Endpoints = EngineMySQL, []Endpoint{{Host: "a"}, {Host: "b"}}
 		}, "exactly one endpoint"),
+		Entry("several Redis nodes", func(s *DatabaseServerSpec) {
+			s.Engine, s.Endpoints = EngineRedis, []Endpoint{{Host: "a"}, {Host: "b"}}
+		}, ""),
 		Entry("password plugin on MySQL", func(s *DatabaseServerSpec) {
 			s.Engine, s.MySQL = EngineMySQL, &MySQLServer{PasswordPlugin: MariaDBNative}
 		}, "only applies to MariaDB"),
@@ -398,6 +401,24 @@ var _ = Describe("DatabaseUser", func() {
 				Privileges: []MySQLPrivilege{"SELECT", "EXECUTE"},
 			}}}
 		}, "only applies to whole databases"),
+		Entry("Redis permissions", func(u *DatabaseUserSpec) {
+			u.Redis = &RedisUser{
+				Access: AccessReadWrite, Keys: []RedisPattern{"shop:*", "{a}:?[bc]"}, Channels: []RedisPattern{"*"},
+				Commands: []RedisCommandRule{"-@scripting", "+info", "-script|flush", "+ft.search", "+client|no-evict"},
+			}
+		}, ""),
+		Entry("no Redis key", func(u *DatabaseUserSpec) {
+			u.Redis = &RedisUser{Access: AccessOwner, Keys: []RedisPattern{}}
+		}, "at least 1"),
+		Entry("several ACL rules in a Redis key", func(u *DatabaseUserSpec) {
+			u.Redis = &RedisUser{Access: AccessOwner, Keys: []RedisPattern{"a +@all"}}
+		}, "should match"),
+		Entry("something else than a Redis command", func(u *DatabaseUserSpec) {
+			u.Redis = &RedisUser{Access: AccessOwner, Keys: []RedisPattern{"a"}, Commands: []RedisCommandRule{"nopass"}}
+		}, "should match"),
+		Entry("every Redis command", func(u *DatabaseUserSpec) {
+			u.Redis = &RedisUser{Access: AccessOwner, Keys: []RedisPattern{"a"}, Commands: []RedisCommandRule{"+@all"}}
+		}, "name the commands instead"),
 		Entry("server privilege", func(u *DatabaseUserSpec) {
 			u.MySQL = &MySQLUser{Grants: []MySQLGrant{{
 				DatabaseRef: DatabaseReference{Name: shopName}, Privileges: []MySQLPrivilege{"SUPER"},

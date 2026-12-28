@@ -351,6 +351,66 @@ spec:
                     type: array
                     x-kubernetes-list-type: set
                 type: object
+              redis:
+                description: redis holds Redis and Valkey permissions.
+                properties:
+                  access:
+                    description: |-
+                      access is the permission preset. ReadOnly reads, ReadWrite also changes keys, and Owner can run every
+                      command that does not affect the server or the keys of others.
+                    enum:
+                    - ReadOnly
+                    - ReadWrite
+                    - Owner
+                    type: string
+                  channels:
+                    description: channels are patterns of the pub/sub channels the
+                      user can use. None by default.
+                    items:
+                      description: RedisPattern is a pattern of key or channel names,
+                        such as shop:*.
+                      maxLength: 256
+                      minLength: 1
+                      pattern: ^[^\s]+$
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                  commands:
+                    description: commands refine the preset, in this order. Commands
+                      that administer the server are never allowed.
+                    items:
+                      description: |-
+                        RedisCommandRule allows or refuses a command, a subcommand or a category, such as +info, -config|get
+                        or -@scripting.
+                      maxLength: 128
+                      pattern: ^[+-](@[a-z]+|[a-z][a-z0-9._-]*(\|[a-z0-9-]+)?)$
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: +@all, +@admin and +@dangerous are not allowed, name
+                        the commands instead
+                      rule: self.all(c, !(c in ['+@all', '+@admin', '+@dangerous']))
+                  keys:
+                    description: keys are patterns of the keys the user can use. Every
+                      key matches *.
+                    items:
+                      description: RedisPattern is a pattern of key or channel names,
+                        such as shop:*.
+                      maxLength: 256
+                      minLength: 1
+                      pattern: ^[^\s]+$
+                      type: string
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                required:
+                - access
+                - keys
+                type: object
               secret:
                 description: secret configures the generated Secret.
                 properties:
@@ -414,8 +474,8 @@ spec:
                       rule: self.all(k, size(k) <= 253 && k.matches('^[-._a-zA-Z0-9]+$'))
                     - message: templates cannot replace standard keys
                       rule: self.all(k, !(k in ['type', 'host', 'port', 'username',
-                        'password', 'database', 'uri', 'ca.crt', 'tls.crt', 'tls.key',
-                        'tls.pem', 'keystore.p12', 'keystore.password']))
+                        'password', 'database', 'uri', 'endpoints', 'ca.crt', 'tls.crt',
+                        'tls.key', 'tls.pem', 'keystore.p12', 'keystore.password']))
                 type: object
               serverRef:
                 description: serverRef is the server that holds the user.
@@ -455,7 +515,8 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: only one engine block is allowed
-              rule: '!(has(self.postgresql) && has(self.mysql))'
+              rule: '[has(self.postgresql), has(self.mysql), has(self.redis)].filter(b,
+                b).size() <= 1'
           status:
             description: status defines the observed state of DatabaseUser
             properties:

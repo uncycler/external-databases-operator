@@ -1,7 +1,8 @@
 # Design
 
 Status: agreed on 2026-12-28. For now, the operator manages databases and users on
-PostgreSQL, MySQL and MariaDB, with passwords or client certificates.
+PostgreSQL, MySQL and MariaDB, and users on Redis and Valkey, with passwords or client
+certificates.
 
 ## Purpose
 
@@ -86,6 +87,8 @@ therefore accepts several endpoints, and Redis users are applied to every node.
 The operator saves ACLs when the server has an ACL file. Otherwise it recreates
 lost users at the next drift check and shows a warning in the status.
 
+Redis users get a preset on key patterns, never the commands that administer the server.
+
 ## Authentication
 
 A server lists its allowed methods in order of preference. A user gets the first
@@ -104,7 +107,9 @@ reports failures. It never falls back to a weaker method on its own.
 - MariaDB passwords use the plugin `ed25519`, which the database admin installs. The
   weaker `mysql_native_password` needs an explicit setting.
 - On Redis and Valkey, certificate login needs a release that supports
-  `tls-auth-clients-user`. Older releases get passwords only.
+  `tls-auth-clients-user`: Redis 8.6 or Valkey 9.0. Older releases get passwords only.
+  They accept the certificate but use the `default` user, so the operator checks which
+  user is logged in. It refuses certificates while `default` is open.
 - With AWS IAM, the operator configures the database user. IAM policies and pod
   identity belong to the platform team, and the application generates its token.
 
@@ -194,8 +199,7 @@ configurable too.
 
 On demand, by changing the value of the annotation
 `external-databases.mautadine.com/rotate-password`, or on a schedule that is off
-by default. MySQL accepts the old password for another hour, and Redis can accept
-two passwords as well. PostgreSQL, MariaDB and MongoDB cannot, so new
+by default. MySQL, Redis and Valkey accept the old password for another hour. PostgreSQL, MariaDB and MongoDB cannot, so new
 connections may fail until the pod reads the updated Secret.
 
 ## Lifecycle
@@ -203,7 +207,8 @@ connections may fail until the pod reads the updated Secret.
 - **Existing objects:** never taken over unless the resource opts in to adoption.
 - **Proof of ownership:** the resource's ID is stored on the server, on PostgreSQL
   in the comment of the owner role, on MySQL and MariaDB in a small database named
-  `external_databases_operator`. It is written before the object is created.
+  `external_databases_operator`, on Redis and Valkey in a rule of the user that allows
+  nothing. It is written before or with the object.
   Nothing without the right ID is ever changed or dropped, even if the status of
   the resource is lost or wrong.
 - **Drift:** permissions are checked every 10 minutes by default, configurable per
@@ -250,9 +255,9 @@ still maintain, tested in CI.
 
 1. PostgreSQL with password and mTLS, then the first `v1alpha1` release
 2. MySQL and MariaDB
-3. MongoDB
-4. Redis and Valkey
-5. OpenSearch
+3. Redis and Valkey
+4. OpenSearch
+5. MongoDB
 6. AWS IAM
 
 Every engine must pass the same shared test suite against real servers in

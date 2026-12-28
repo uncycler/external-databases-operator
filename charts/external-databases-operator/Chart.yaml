@@ -9,4 +9,4 @@ kubeVersion: ">=1.30.0-0"
 home: https://github.com/uncycler/external-databases-operator
 sources:
   - https://github.com/uncycler/external-databases-operator
-keywords: [database, postgresql, mysql, mariadb, operator, mtls]
+keywords: [database, postgresql, mysql, mariadb, redis, valkey, operator, mtls]

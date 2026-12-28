@@ -145,7 +145,7 @@ func (r *ServerAccess) connection(
 func (r *ServerAccess) engineConfig(
 	ctx context.Context, spec *externaldatabasesv1alpha1.DatabaseServerSpec, refNamespace string,
 ) (engine.Config, error) {
-	cfg := engine.Config{Username: spec.Admin.Username}
+	cfg := engine.Config{Username: spec.Admin.Username, ClientCertificates: allowsMTLS(spec)}
 	switch spec.Engine {
 	case externaldatabasesv1alpha1.EnginePostgreSQL:
 		cfg.MaintenanceDatabase = "postgres"

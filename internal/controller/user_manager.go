@@ -135,7 +135,8 @@ func (r *userManager) ensure(
 	if err != nil {
 		return renewAt, err
 	}
-	if err := checkEngineBlocks(server.spec.Engine, user.Spec.PostgreSQL != nil, user.Spec.MySQL != nil); err != nil {
+	if err := checkEngineBlocks(server.spec.Engine, postgreSQLBlock(user.Spec.PostgreSQL != nil),
+		mySQLBlock(user.Spec.MySQL != nil), redisBlock(user.Spec.Redis != nil)); err != nil {
 		return renewAt, err
 	}
 	if limit := maxUsername(server.spec.Engine); len(user.Spec.Username) > limit {
@@ -144,6 +145,10 @@ func (r *userManager) ensure(
 	}
 	if err := r.checkSharedNames(ctx, user, server, method); err != nil {
 		return renewAt, err
+	}
+	if len(user.Spec.Grants) > 0 && !clientSettings[server.spec.Engine].databases {
+		return renewAt, problemf(reasonInvalidConfiguration, "grants do not apply to a %s server, which has no databases",
+			server.spec.Engine)
 	}
 	desired, err := r.desiredUser(ctx, user, server.spec.Engine)
 	if err != nil {
@@ -249,10 +254,9 @@ func (r *userManager) ensurePassword(
 	if user.Spec.PasswordRotation != nil {
 		renewAt = changedAt.Add(user.Spec.PasswordRotation.Interval.Duration)
 	}
-	// Only MySQL accepts two passwords for a while.
 	overlapEnds := changedAt.Add(passwordOverlap)
 	overlaps := r.Now().Before(overlapEnds)
-	if overlaps && creds.server.Engine == externaldatabasesv1alpha1.EngineMySQL &&
+	if overlaps && clientSettings[creds.server.Engine].twoPasswords &&
 		(renewAt.IsZero() || overlapEnds.Before(renewAt)) {
 		renewAt = overlapEnds
 	}
@@ -270,7 +274,7 @@ func (r *userManager) ensurePassword(
 		return renewAt, userProblem(user, externaldatabasesv1alpha1.ConditionAuthenticated, engineProblem(err))
 	}
 	if !overlaps {
-		if err := eng.ForgetOldPassword(ctx, admin, creds.username); err != nil {
+		if err := eng.ForgetOldPassword(ctx, admin, creds.username, password); err != nil {
 			return renewAt, engineProblem(err)
 		}
 	}
@@ -391,6 +395,20 @@ func authMethod(
 	return method, nil
 }
 
+var accessLevels = map[externaldatabasesv1alpha1.AccessLevel]engine.AccessLevel{
+	externaldatabasesv1alpha1.AccessReadOnly:  engine.AccessReadOnly,
+	externaldatabasesv1alpha1.AccessReadWrite: engine.AccessReadWrite,
+	externaldatabasesv1alpha1.AccessOwner:     engine.AccessOwner,
+}
+
+func toStrings[T ~string](values []T) []string {
+	result := make([]string, len(values))
+	for i, value := range values {
+		result[i] = string(value)
+	}
+	return result
+}
+
 // desiredUser translates the resource for the engine, and finds the databases it refers to.
 func (r *userManager) desiredUser(
 	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, kind externaldatabasesv1alpha1.Engine,
@@ -415,17 +433,18 @@ func (r *userManager) desiredUser(
 		return &desired.Access[known[ref]], nil
 	}
 
-	levels := map[externaldatabasesv1alpha1.AccessLevel]engine.AccessLevel{
-		externaldatabasesv1alpha1.AccessReadOnly:  engine.AccessReadOnly,
-		externaldatabasesv1alpha1.AccessReadWrite: engine.AccessReadWrite,
-		externaldatabasesv1alpha1.AccessOwner:     engine.AccessOwner,
-	}
 	for _, grant := range user.Spec.Grants {
 		found, err := access(grant.DatabaseRef)
 		if err != nil {
 			return engine.User{}, err
 		}
-		found.Level = levels[grant.Access]
+		found.Level = accessLevels[grant.Access]
+	}
+	if redis := user.Spec.Redis; redis != nil {
+		desired.Redis = &engine.RedisAccess{
+			Level: accessLevels[redis.Access], Keys: toStrings(redis.Keys),
+			Channels: toStrings(redis.Channels), Commands: toStrings(redis.Commands),
+		}
 	}
 	if user.Spec.MySQL != nil {
 		for _, grant := range user.Spec.MySQL.Grants {

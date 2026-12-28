@@ -130,7 +130,7 @@ type MySQLServer struct {
 }
 
 // DatabaseServerSpec defines a database server that the operator connects to but does not run.
-// +kubebuilder:validation:XValidation:rule="size(self.endpoints) == 1",message="this engine accepts exactly one endpoint"
+// +kubebuilder:validation:XValidation:rule="size(self.endpoints) == 1 || self.engine in ['Redis', 'Valkey']",message="this engine accepts exactly one endpoint"
 // +kubebuilder:validation:XValidation:rule="!has(self.postgresql) || self.engine == 'PostgreSQL'",message="postgresql settings only apply to PostgreSQL"
 // +kubebuilder:validation:XValidation:rule="!has(self.mysql) || self.engine in ['MySQL', 'MariaDB']",message="mysql settings only apply to MySQL and MariaDB"
 // +kubebuilder:validation:XValidation:rule="!has(self.mysql) || !has(self.mysql.passwordPlugin) || self.engine == 'MariaDB'",message="passwordPlugin only applies to MariaDB"
@@ -141,7 +141,8 @@ type DatabaseServerSpec struct {
 	// +required
 	Engine Engine `json:"engine"`
 
-	// endpoints of the server.
+	// endpoints of the server. On Redis and Valkey, list every node, including replicas, because each
+	// node has its own users. The other engines accept one endpoint.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic

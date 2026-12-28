@@ -33,6 +33,7 @@ import (
 
 	"github.com/uncycler/external-databases-operator/test/mysqlserver"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
+	"github.com/uncycler/external-databases-operator/test/redisserver"
 	"github.com/uncycler/external-databases-operator/test/utils"
 )
 
@@ -650,6 +651,114 @@ spec:
 			Entry("on MySQL", "MySQL", "mysql:8.4", "mysql", "ssl-mode = VERIFY_IDENTITY"),
 			Entry("on MariaDB", "MariaDB", "mariadb:11.4", "mariadb", "ssl-verify-server-cert"),
 		)
+
+		It("should let a pod log in to Redis with a client certificate, as in the guide", func() {
+			run := func(args ...string) string {
+				GinkgoHelper()
+				output, err := utils.Run(exec.Command("kubectl", args...))
+				Expect(err).NotTo(HaveOccurred())
+				return output
+			}
+			apply := func(manifest string) {
+				GinkgoHelper()
+				cmd := exec.Command("kubectl", "apply", "-f", "-")
+				cmd.Stdin = strings.NewReader(manifest)
+				_, err := utils.Run(cmd)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			const ns = "e2e-redis"
+			run("create", "namespace", ns)
+			DeferCleanup(func() {
+				_, _ = utils.Run(exec.Command("kubectl", "delete", "namespace", ns, "--ignore-not-found", "--wait=false"))
+			})
+
+			By("running a server that trusts the CA published by the operator")
+			clientCA := run("get", "configmap", "external-databases-operator-client-ca", "-n", namespace,
+				"-o", `jsonpath={.data.ca\.crt}`)
+			serverCA, err := pgserver.NewCA()
+			Expect(err).NotTo(HaveOccurred())
+			cert, key, err := serverCA.Issue("redis." + ns + ".svc")
+			Expect(err).NotTo(HaveOccurred())
+			run("create", "secret", "generic", "setup", "-n", ns,
+				"--from-literal=ca.crt="+clientCA, "--from-literal=server.crt="+string(cert),
+				"--from-literal=server.key="+string(key), "--from-literal=users.acl="+redisserver.ACL)
+			run("create", "configmap", "server-ca", "-n", ns, "--from-literal=ca.crt="+string(serverCA.PEM))
+			run("create", "secret", "generic", "admin", "-n", ns, "--from-literal=password="+redisserver.Password)
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: redis, namespace: ` + ns + `, labels: {app: redis}}
+spec:
+  containers:
+    - name: redis
+      image: redis:8.12
+      command:
+        - sh
+        - -ec
+        - |
+          cp /setup/users.acl /data/users.acl
+          exec redis-server --port 0 --tls-port 6379 --tls-cert-file /setup/server.crt \
+            --tls-key-file /setup/server.key --tls-ca-cert-file /setup/ca.crt \
+            --tls-auth-clients optional --tls-auth-clients-user CN --aclfile /data/users.acl
+      volumeMounts: [{name: setup, mountPath: /setup}]
+      readinessProbe: {tcpSocket: {port: 6379}, periodSeconds: 1}
+  volumes: [{name: setup, secret: {secretName: setup}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: redis, namespace: ` + ns + `}
+spec: {selector: {app: redis}, ports: [{port: 6379}]}
+`)
+			run("wait", "pod/redis", "-n", ns, "--for=condition=Ready", "--timeout=3m")
+			apply(`
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseServer
+metadata: {name: redis, namespace: ` + ns + `}
+spec:
+  engine: Redis
+  endpoints: [{host: redis.` + ns + `.svc}]
+  tls: {caRef: {kind: ConfigMap, name: server-ca}}
+  admin: {username: ` + redisserver.AdminUser + `, authMethod: Password, secretRef: {name: admin}}
+  authMethods: [MTLS]
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseUser
+metadata: {name: app, namespace: ` + ns + `}
+spec:
+  serverRef: {name: redis}
+  redis: {access: ReadWrite, keys: ["shop:*"]}
+`)
+			run("wait", "databaseuser/app", "-n", ns, "--for=condition=Ready", "--timeout=4m")
+
+			By("logging in from a pod that does not run as root")
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: ` + ns + `}
+spec:
+  restartPolicy: Never
+  securityContext: {runAsUser: 1000, runAsNonRoot: true, fsGroup: 1000}
+  containers:
+    - name: client
+      image: redis:8.12
+      command:
+        - sh
+        - -ec
+        - |
+          cli() {
+            redis-cli -e -u "$(cat /credentials/uri)" --cacert /credentials/ca.crt \
+              --cert /credentials/tls.crt --key /credentials/tls.key "$@"
+          }
+          cli SET shop:key 1
+          cli ACL WHOAMI
+      volumeMounts: [{name: credentials, mountPath: /credentials, readOnly: true}]
+  volumes: [{name: credentials, secret: {secretName: app, defaultMode: 0440}}]
+`)
+			run("wait", "pod/client", "-n", ns, "--for=jsonpath={.status.phase}=Succeeded", "--timeout=2m")
+			Expect(run("logs", "client", "-n", ns)).To(ContainSubstring(ns + "-app"))
+			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
+			run("delete", "databaseserver", "redis", "-n", ns, "--timeout=1m")
+		})
 	})
 })
 

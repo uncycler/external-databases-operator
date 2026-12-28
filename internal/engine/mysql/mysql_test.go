@@ -524,7 +524,7 @@ func testPasswords(f fixture) {
 	if err := f.login("pw", long, nil); (err == nil) == f.MariaDB {
 		f.Errorf("logging in with the previous password: %v", err)
 	}
-	f.must(f.ForgetOldPassword(ctx, f.cfg, "pw"))
+	f.must(f.ForgetOldPassword(ctx, f.cfg, "pw", "second"))
 	f.refused(f.login("pw", long, nil), "a password that was forgotten")
 	f.must(f.login("pw", "second", nil))
 

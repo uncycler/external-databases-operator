@@ -114,7 +114,9 @@ spec:
                 pattern: ^([0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}$
                 type: string
               endpoints:
-                description: endpoints of the server.
+                description: |-
+                  endpoints of the server. On Redis and Valkey, list every node, including replicas, because each
+                  node has its own users. The other engines accept one endpoint.
                 items:
                   description: Endpoint is a network address of a server.
                   properties:
@@ -144,6 +146,8 @@ spec:
                 - PostgreSQL
                 - MySQL
                 - MariaDB
+                - Redis
+                - Valkey
                 type: string
                 x-kubernetes-validations:
                 - message: engine is immutable
@@ -232,7 +236,7 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: this engine accepts exactly one endpoint
-              rule: size(self.endpoints) == 1
+              rule: size(self.endpoints) == 1 || self.engine in ['Redis', 'Valkey']
             - message: postgresql settings only apply to PostgreSQL
               rule: '!has(self.postgresql) || self.engine == ''PostgreSQL'''
             - message: mysql settings only apply to MySQL and MariaDB

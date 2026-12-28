@@ -66,10 +66,11 @@ func (r *serverChecker) reconcile(
 			ObservedGeneration: obj.GetGeneration(),
 		})
 	}
-	if err := r.check(ctx, spec, status, refNamespace, set); err != nil {
+	info, err := r.check(ctx, spec, status, refNamespace, set)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
-	setInsecureCondition(spec, status, set)
+	setWarnings(spec, status, info, set)
 
 	if !equality.Semantic.DeepEqual(statusBefore, status) {
 		if err := r.Status().Patch(ctx, obj, client.MergeFrom(original)); err != nil {
@@ -104,14 +105,15 @@ func (r *serverChecker) finalize(
 type setCondition func(conditionType string, value metav1.ConditionStatus, reason, message string)
 
 // check logs in to the server and sets the conditions. It only returns an error when the
-// Kubernetes API failed, since that says nothing about the server.
+// Kubernetes API failed, since that says nothing about the server. The result is nil when the server could
+// not be checked.
 func (r *serverChecker) check(
 	ctx context.Context,
 	spec *externaldatabasesv1alpha1.DatabaseServerSpec,
 	status *externaldatabasesv1alpha1.DatabaseServerStatus,
 	refNamespace string,
 	set setCondition,
-) error {
+) (*engine.ServerInfo, error) {
 	const (
 		ready         = externaldatabasesv1alpha1.ConditionReady
 		connected     = externaldatabasesv1alpha1.ConditionConnected
@@ -123,10 +125,10 @@ func (r *serverChecker) check(
 		set(connected, metav1.ConditionUnknown, reasonNotChecked, "The configuration must be fixed first")
 		set(authenticated, metav1.ConditionUnknown, reasonNotChecked, "The configuration must be fixed first")
 		set(ready, metav1.ConditionFalse, problem.reason, problem.Error())
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
@@ -137,17 +139,17 @@ func (r *serverChecker) check(
 		set(connected, metav1.ConditionTrue, reasonConnected, "The server is reachable")
 		set(authenticated, metav1.ConditionFalse, reasonAuthenticationFailed, err.Error())
 		set(ready, metav1.ConditionFalse, reasonAuthenticationFailed, err.Error())
-		return nil
+		return nil, nil
 	case errors.Is(err, engine.ErrUnsupportedServer):
 		set(connected, metav1.ConditionTrue, reasonConnected, "The server is reachable")
 		set(authenticated, metav1.ConditionTrue, reasonAuthenticated, "The admin account can log in")
 		set(ready, metav1.ConditionFalse, reasonUnsupportedServer, err.Error())
-		return nil
+		return nil, nil
 	case err != nil:
 		set(connected, metav1.ConditionFalse, reasonConnectionFailed, err.Error())
 		set(authenticated, metav1.ConditionUnknown, reasonNotChecked, "The server is not reachable")
 		set(ready, metav1.ConditionFalse, reasonConnectionFailed, err.Error())
-		return nil
+		return nil, nil
 	}
 
 	status.ServerVersion = info.Version
@@ -156,18 +158,18 @@ func (r *serverChecker) check(
 	if len(info.MissingPrivileges) > 0 {
 		set(ready, metav1.ConditionFalse, reasonInsufficientPrivileges,
 			"The admin account lacks: "+strings.Join(info.MissingPrivileges, ", "))
-		return nil
+		return &info, nil
 	}
 	if err := r.reportClientCA(ctx, spec, status); err != nil {
 		problem, ok := asProblem(err)
 		if !ok {
-			return err
+			return nil, err
 		}
 		set(ready, metav1.ConditionFalse, problem.reason, problem.Error())
-		return nil
+		return &info, nil
 	}
 	set(ready, metav1.ConditionTrue, reasonAvailable, "The server can be managed")
-	return nil
+	return &info, nil
 }
 
 // reportClientCA shows which CA the server must trust for client certificates.
@@ -198,23 +200,46 @@ func (r *serverChecker) reportClientCA(
 	return nil
 }
 
-func setInsecureCondition(
+const (
+	reasonOpenDefaultUser = "OpenDefaultUser"
+	reasonNoACLFile       = "NoACLFile"
+)
+
+// setWarnings shows what makes a server less safe or reliable, even if it can be managed. What is only
+// known from a check stays until the next one that works.
+func setWarnings(
 	spec *externaldatabasesv1alpha1.DatabaseServerSpec,
 	status *externaldatabasesv1alpha1.DatabaseServerStatus,
+	info *engine.ServerInfo,
 	set setCondition,
 ) {
+	const insecure, lost = externaldatabasesv1alpha1.ConditionInsecure, externaldatabasesv1alpha1.ConditionUsersLostOnRestart
+	if info != nil {
+		if info.UsersLostOnRestart {
+			set(lost, metav1.ConditionTrue, reasonNoACLFile,
+				"The server has no ACL file, so a restart removes all users until the next check creates them again")
+		} else {
+			meta.RemoveStatusCondition(&status.Conditions, lost)
+		}
+	}
+
 	var mode externaldatabasesv1alpha1.InsecureMode
 	if spec.TLS != nil {
 		mode = spec.TLS.Insecure
 	}
-	switch mode {
-	case externaldatabasesv1alpha1.InsecureDisableTLS:
-		set(externaldatabasesv1alpha1.ConditionInsecure, metav1.ConditionTrue, string(mode),
+	before := meta.FindStatusCondition(status.Conditions, insecure)
+	switch {
+	case mode == externaldatabasesv1alpha1.InsecureDisableTLS:
+		set(insecure, metav1.ConditionTrue, string(mode),
 			"Connections are not encrypted, so credentials and data can be read on the network")
-	case externaldatabasesv1alpha1.InsecureSkipVerify:
-		set(externaldatabasesv1alpha1.ConditionInsecure, metav1.ConditionTrue, string(mode),
+	case mode == externaldatabasesv1alpha1.InsecureSkipVerify:
+		set(insecure, metav1.ConditionTrue, string(mode),
 			"The server's certificate is not verified, so the server can be impersonated")
+	case info != nil && info.OpenDefaultUser:
+		set(insecure, metav1.ConditionTrue, reasonOpenDefaultUser,
+			"The default user is enabled without a password, so anyone who can reach the server can use it")
+	case info == nil && before != nil && before.Reason == reasonOpenDefaultUser:
 	default:
-		meta.RemoveStatusCondition(&status.Conditions, externaldatabasesv1alpha1.ConditionInsecure)
+		meta.RemoveStatusCondition(&status.Conditions, insecure)
 	}
 }
