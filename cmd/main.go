@@ -19,16 +19,20 @@ package main
 import (
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"os"
+	"strings"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
@@ -37,6 +41,7 @@ import (
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 	"github.com/uncycler/external-databases-operator/internal/controller"
+	"github.com/uncycler/external-databases-operator/internal/engine/postgresql"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -52,8 +57,28 @@ func init() {
 	// +kubebuilder:scaffold:scheme
 }
 
+// availableEngines lists every engine compiled into the operator.
+var availableEngines = controller.Engines{
+	externaldatabasesv1alpha1.EnginePostgreSQL: postgresql.Engine{},
+}
+
+// selectEngines returns the engines named in a comma-separated list.
+func selectEngines(names string) (controller.Engines, error) {
+	selected := controller.Engines{}
+	for name := range strings.SplitSeq(names, ",") {
+		key := externaldatabasesv1alpha1.Engine(strings.TrimSpace(name))
+		eng, ok := availableEngines[key]
+		if !ok {
+			return nil, fmt.Errorf("unknown engine %q", key)
+		}
+		selected[key] = eng
+	}
+	return selected, nil
+}
+
 // nolint:gocyclo
 func main() {
+	var operatorNamespace, engineNames string
 	var metricsAddr string
 	var metricsCertPath, metricsCertName, metricsCertKey string
 	var webhookCertPath, webhookCertName, webhookCertKey string
@@ -82,6 +107,10 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
+	flag.StringVar(&operatorNamespace, "operator-namespace", os.Getenv("POD_NAMESPACE"),
+		"The namespace holding the Secrets and ConfigMaps of cluster-wide servers. Defaults to $POD_NAMESPACE.")
+	flag.StringVar(&engineNames, "engines", string(externaldatabasesv1alpha1.EnginePostgreSQL),
+		"Comma-separated list of database engines to enable.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -89,6 +118,16 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+
+	if operatorNamespace == "" {
+		setupLog.Error(nil, "Set --operator-namespace or the POD_NAMESPACE environment variable")
+		os.Exit(1)
+	}
+	engines, err := selectEngines(engineNames)
+	if err != nil {
+		setupLog.Error(err, "Invalid --engines")
+		os.Exit(1)
+	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -165,6 +204,11 @@ func main() {
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
 		LeaderElectionID:       "1f49ac8d.mautadine.com",
+		// Reading these through the cache would keep every Secret of the cluster in memory, and
+		// would need permission to list them.
+		Client: client.Options{Cache: &client.CacheOptions{
+			DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}},
+		}},
 		// LeaderElectionReleaseOnCancel defines if the leader should step down voluntarily
 		// when the Manager ends. This requires the binary to immediately end when the
 		// Manager is stopped, otherwise, this setting is unsafe. Setting this significantly
@@ -183,8 +227,9 @@ func main() {
 	}
 
 	if err := (&controller.DatabaseServerReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:   mgr.GetClient(),
+		Recorder: mgr.GetEventRecorder("databaseserver"),
+		Engines:  engines,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "databaseserver")
 		os.Exit(1)
@@ -204,8 +249,10 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.ClusterDatabaseServerReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:            mgr.GetClient(),
+		Recorder:          mgr.GetEventRecorder("clusterdatabaseserver"),
+		Engines:           engines,
+		OperatorNamespace: operatorNamespace,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "clusterdatabaseserver")
 		os.Exit(1)

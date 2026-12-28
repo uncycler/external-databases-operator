@@ -19,45 +19,42 @@ package controller
 import (
 	"context"
 
-	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 )
 
-// DatabaseServerReconciler reconciles a DatabaseServer object
+// DatabaseServerReconciler reports whether a DatabaseServer can be managed.
 type DatabaseServerReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	Recorder events.EventRecorder
+	Engines  Engines
 }
 
-// +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=databaseservers,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=databaseservers,verbs=get;list;watch
 // +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=databaseservers/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=databaseservers/finalizers,verbs=update
+// +kubebuilder:rbac:groups="",resources=secrets;configmaps,verbs=get
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the DatabaseServer object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
+// Reconcile logs in to the server and records the result in the status.
 func (r *DatabaseServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = logf.FromContext(ctx)
-
-	// TODO(user): your logic here
-
-	return ctrl.Result{}, nil
+	server := &externaldatabasesv1alpha1.DatabaseServer{}
+	if err := r.Get(ctx, req.NamespacedName, server); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	checker := &serverChecker{Client: r.Client, Recorder: r.Recorder, Engines: r.Engines}
+	return checker.reconcile(ctx, server, &server.Spec, &server.Status, server.Namespace)
 }
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *DatabaseServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&externaldatabasesv1alpha1.DatabaseServer{}).
+		// Without the predicate, every status update would trigger another login.
+		For(&externaldatabasesv1alpha1.DatabaseServer{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("databaseserver").
 		Complete(r)
 }

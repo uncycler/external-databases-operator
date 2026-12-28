@@ -24,6 +24,8 @@ jobs:
           go-version-file: go.mod
 
       - name: Running Tests
+        env:
+          TEST_POSTGRES_VERSIONS: "15 16 17 18 19"
         run: |
           go mod tidy
           make test

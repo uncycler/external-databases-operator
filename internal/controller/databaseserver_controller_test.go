@@ -17,80 +17,202 @@ limitations under the License.
 package controller
 
 import (
-	"context"
+	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
+	"github.com/uncycler/external-databases-operator/internal/engine/postgresql"
+	"github.com/uncycler/external-databases-operator/test/pgserver"
 )
 
-var _ = Describe("DatabaseServer Controller", func() {
-	Context("When reconciling a resource", func() {
-		const (
-			resourceName      = "test-resource"
-			resourceNamespace = "default"
-		)
+var testEngines = Engines{externaldatabasesv1alpha1.EnginePostgreSQL: postgresql.Engine{}}
 
-		ctx := context.Background()
+// newNamespace creates a namespace holding valid admin credentials and the CA of the test server.
+func newNamespace() string {
+	GinkgoHelper()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "test-"}}
+	Expect(k8sClient.Create(ctx, ns)).To(Succeed())
 
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: resourceNamespace,
+	cert, key, err := pg.CA.Issue(pgserver.CertAdminUser)
+	Expect(err).NotTo(HaveOccurred())
+	inNamespace := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Namespace: ns.Name, Name: name}
+	}
+	for _, obj := range []client.Object{
+		&corev1.Secret{ObjectMeta: inNamespace("admin"), Data: map[string][]byte{
+			"password": []byte(pgserver.Password), "tls.crt": cert, "tls.key": key,
+		}},
+		&corev1.ConfigMap{ObjectMeta: inNamespace("ca"), Data: map[string]string{"ca.crt": string(pg.CA.PEM)}},
+	} {
+		Expect(k8sClient.Create(ctx, obj)).To(Succeed())
+	}
+	return ns.Name
+}
+
+// validServerSpec describes the test server.
+func validServerSpec() externaldatabasesv1alpha1.DatabaseServerSpec {
+	return externaldatabasesv1alpha1.DatabaseServerSpec{
+		Engine:    externaldatabasesv1alpha1.EnginePostgreSQL,
+		Endpoints: []externaldatabasesv1alpha1.Endpoint{{Host: pg.Host, Port: &pg.Port}},
+		TLS: &externaldatabasesv1alpha1.ServerTLS{
+			CARef: &externaldatabasesv1alpha1.CAReference{Kind: "ConfigMap", Name: "ca"},
+		},
+		Admin: externaldatabasesv1alpha1.AdminAccess{
+			Username:   pgserver.AdminUser,
+			AuthMethod: externaldatabasesv1alpha1.AuthMethodPassword,
+			SecretRef:  externaldatabasesv1alpha1.SecretReference{Name: "admin"},
+		},
+		AuthMethods: []externaldatabasesv1alpha1.AuthMethod{externaldatabasesv1alpha1.AuthMethodPassword},
+	}
+}
+
+func readyReason(conditions []metav1.Condition) string {
+	if c := meta.FindStatusCondition(conditions, externaldatabasesv1alpha1.ConditionReady); c != nil {
+		return c.Reason
+	}
+	return ""
+}
+
+func conditionStatus(conditions []metav1.Condition, conditionType string) metav1.ConditionStatus {
+	if c := meta.FindStatusCondition(conditions, conditionType); c != nil {
+		return c.Status
+	}
+	return ""
+}
+
+var _ = Describe("DatabaseServer controller", func() {
+	var (
+		namespace  string
+		recorder   *events.FakeRecorder
+		reconciler *DatabaseServerReconciler
+	)
+
+	BeforeEach(func() {
+		namespace = newNamespace()
+		recorder = events.NewFakeRecorder(10)
+		reconciler = &DatabaseServerReconciler{Client: k8sClient, Recorder: recorder, Engines: testEngines}
+	})
+
+	create := func(mutate func(*externaldatabasesv1alpha1.DatabaseServerSpec)) *externaldatabasesv1alpha1.DatabaseServer {
+		GinkgoHelper()
+		server := &externaldatabasesv1alpha1.DatabaseServer{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "pg"},
+			Spec:       validServerSpec(),
 		}
-		databaseserver := &externaldatabasesv1alpha1.DatabaseServer{}
+		mutate(&server.Spec)
+		Expect(k8sClient.Create(ctx, server)).To(Succeed())
+		return server
+	}
+	reconcileServer := func(server *externaldatabasesv1alpha1.DatabaseServer) time.Duration {
+		GinkgoHelper()
+		key := client.ObjectKeyFromObject(server)
+		result, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, key, server)).To(Succeed())
+		return result.RequeueAfter
+	}
 
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind DatabaseServer")
-			err := k8sClient.Get(ctx, typeNamespacedName, databaseserver)
-			if err != nil && errors.IsNotFound(err) {
-				resource := &externaldatabasesv1alpha1.DatabaseServer{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: resourceNamespace,
-					},
-					Spec: externaldatabasesv1alpha1.DatabaseServerSpec{
-						Engine:    externaldatabasesv1alpha1.EnginePostgreSQL,
-						Endpoints: []externaldatabasesv1alpha1.Endpoint{{Host: "pg.example.com"}},
-						Admin: externaldatabasesv1alpha1.AdminAccess{
-							Username:   "operator",
-							AuthMethod: externaldatabasesv1alpha1.AuthMethodPassword,
-							SecretRef:  externaldatabasesv1alpha1.SecretReference{Name: "admin"},
-						},
-						AuthMethods: []externaldatabasesv1alpha1.AuthMethod{externaldatabasesv1alpha1.AuthMethodPassword},
-					},
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			}
+	DescribeTable("reports", func(
+		mutate func(*externaldatabasesv1alpha1.DatabaseServerSpec),
+		reason string, connected, authenticated metav1.ConditionStatus,
+	) {
+		server := create(mutate)
+		requeue := reconcileServer(server)
+		Expect(readyReason(server.Status.Conditions)).To(Equal(reason), "%+v", server.Status.Conditions)
+		Expect(conditionStatus(server.Status.Conditions, "Connected")).To(Equal(connected))
+		Expect(conditionStatus(server.Status.Conditions, "Authenticated")).To(Equal(authenticated))
+		Expect(server.Status.ObservedGeneration).To(Equal(server.Generation))
+
+		event := <-recorder.Events
+		if reason == reasonAvailable {
+			Expect(server.Status.ServerVersion).NotTo(BeEmpty())
+			Expect(requeue).To(Equal(10 * time.Minute))
+			Expect(event).To(HavePrefix("Normal"))
+		} else {
+			Expect(requeue).To(Equal(time.Minute))
+			Expect(event).To(HavePrefix("Warning"))
+		}
+	},
+		Entry("a usable server", func(*externaldatabasesv1alpha1.DatabaseServerSpec) {},
+			reasonAvailable, metav1.ConditionTrue, metav1.ConditionTrue),
+		Entry("a usable server with an admin certificate", func(s *externaldatabasesv1alpha1.DatabaseServerSpec) {
+			s.Admin.Username = pgserver.CertAdminUser
+			s.Admin.AuthMethod = externaldatabasesv1alpha1.AuthMethodMTLS
+		}, reasonAvailable, metav1.ConditionTrue, metav1.ConditionTrue),
+		Entry("refused credentials", func(s *externaldatabasesv1alpha1.DatabaseServerSpec) {
+			s.Admin.Username = "nobody"
+		}, reasonAuthenticationFailed, metav1.ConditionTrue, metav1.ConditionFalse),
+		Entry("missing privileges", func(s *externaldatabasesv1alpha1.DatabaseServerSpec) {
+			s.Admin.Username = pgserver.LimitedUser
+		}, reasonInsufficientPrivileges, metav1.ConditionTrue, metav1.ConditionTrue),
+		Entry("a certificate that the system does not trust", func(s *externaldatabasesv1alpha1.DatabaseServerSpec) {
+			s.TLS = nil
+		}, reasonConnectionFailed, metav1.ConditionFalse, metav1.ConditionUnknown),
+		Entry("a missing Secret", func(s *externaldatabasesv1alpha1.DatabaseServerSpec) {
+			s.Admin.SecretRef.Name = "missing"
+		}, reasonInvalidConfiguration, metav1.ConditionUnknown, metav1.ConditionUnknown),
+		Entry("a missing CA key", func(s *externaldatabasesv1alpha1.DatabaseServerSpec) {
+			s.TLS.CARef.Key = "missing"
+		}, reasonInvalidConfiguration, metav1.ConditionUnknown, metav1.ConditionUnknown),
+	)
+
+	It("reports a disabled engine", func() {
+		reconciler.Engines = Engines{}
+		server := create(func(*externaldatabasesv1alpha1.DatabaseServerSpec) {})
+		reconcileServer(server)
+		Expect(readyReason(server.Status.Conditions)).To(Equal(reasonEngineDisabled))
+	})
+
+	It("warns for as long as verification is off", func() {
+		server := create(func(s *externaldatabasesv1alpha1.DatabaseServerSpec) {
+			s.TLS = &externaldatabasesv1alpha1.ServerTLS{Insecure: externaldatabasesv1alpha1.InsecureSkipVerify}
 		})
+		reconcileServer(server)
+		Expect(readyReason(server.Status.Conditions)).To(Equal(reasonAvailable))
+		Expect(conditionStatus(server.Status.Conditions, "Insecure")).To(Equal(metav1.ConditionTrue))
 
-		AfterEach(func() {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			resource := &externaldatabasesv1alpha1.DatabaseServer{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
+		server.Spec.TLS = validServerSpec().TLS
+		Expect(k8sClient.Update(ctx, server)).To(Succeed())
+		reconcileServer(server)
+		Expect(conditionStatus(server.Status.Conditions, "Insecure")).To(BeEmpty())
+	})
 
-			By("Cleanup the specific resource instance DatabaseServer")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+	It("recovers when the Secret is fixed, without repeating events or leaking the password", func() {
+		const wrongPassword = "wrong-but-still-secret"
+		secret := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: "admin"}, secret)).To(Succeed())
+		secret.Data["password"] = []byte(wrongPassword)
+		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+
+		server := create(func(*externaldatabasesv1alpha1.DatabaseServerSpec) {})
+		reconcileServer(server)
+		reconcileServer(server)
+		Expect(readyReason(server.Status.Conditions)).To(Equal(reasonAuthenticationFailed))
+		Expect(recorder.Events).To(HaveLen(1))
+		Expect(<-recorder.Events).NotTo(ContainSubstring(wrongPassword))
+		for _, c := range server.Status.Conditions {
+			Expect(strings.Contains(c.Message, wrongPassword)).To(BeFalse(), c.Type)
+		}
+
+		secret.Data["password"] = []byte(pgserver.Password)
+		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+		reconcileServer(server)
+		Expect(readyReason(server.Status.Conditions)).To(Equal(reasonAvailable))
+	})
+
+	It("ignores a deleted server", func() {
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{
+			NamespacedName: client.ObjectKey{Namespace: namespace, Name: "gone"},
 		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &DatabaseServerReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
-
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
-			// Example: If you expect a certain status condition after reconciliation, verify it here.
-		})
+		Expect(err).NotTo(HaveOccurred())
 	})
 })

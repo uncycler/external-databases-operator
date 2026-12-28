@@ -17,80 +17,41 @@ limitations under the License.
 package controller
 
 import (
-	"context"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
-
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 )
 
-var _ = Describe("ClusterDatabaseServer Controller", func() {
-	Context("When reconciling a resource", func() {
-		const (
-			resourceName      = "test-resource"
-			resourceNamespace = "default"
-		)
-
-		ctx := context.Background()
-
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: resourceNamespace,
+var _ = Describe("ClusterDatabaseServer controller", func() {
+	DescribeTable("reads credentials from the operator's namespace only", func(hasSecrets bool, reason string) {
+		operatorNamespace := "default"
+		if hasSecrets {
+			operatorNamespace = newNamespace()
 		}
-		clusterdatabaseserver := &externaldatabasesv1alpha1.ClusterDatabaseServer{}
+		server := &externaldatabasesv1alpha1.ClusterDatabaseServer{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "pg-"},
+			Spec:       externaldatabasesv1alpha1.ClusterDatabaseServerSpec{DatabaseServerSpec: validServerSpec()},
+		}
+		Expect(k8sClient.Create(ctx, server)).To(Succeed())
 
-		BeforeEach(func() {
-			By("creating the custom resource for the Kind ClusterDatabaseServer")
-			err := k8sClient.Get(ctx, typeNamespacedName, clusterdatabaseserver)
-			if err != nil && errors.IsNotFound(err) {
-				resource := &externaldatabasesv1alpha1.ClusterDatabaseServer{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: resourceNamespace,
-					},
-					Spec: externaldatabasesv1alpha1.ClusterDatabaseServerSpec{DatabaseServerSpec: externaldatabasesv1alpha1.DatabaseServerSpec{
-						Engine:    externaldatabasesv1alpha1.EnginePostgreSQL,
-						Endpoints: []externaldatabasesv1alpha1.Endpoint{{Host: "pg.example.com"}},
-						Admin: externaldatabasesv1alpha1.AdminAccess{
-							Username:   "operator",
-							AuthMethod: externaldatabasesv1alpha1.AuthMethodPassword,
-							SecretRef:  externaldatabasesv1alpha1.SecretReference{Name: "admin"},
-						},
-						AuthMethods: []externaldatabasesv1alpha1.AuthMethod{externaldatabasesv1alpha1.AuthMethodPassword},
-					}},
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			}
-		})
-
-		AfterEach(func() {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			resource := &externaldatabasesv1alpha1.ClusterDatabaseServer{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
-
-			By("Cleanup the specific resource instance ClusterDatabaseServer")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-		})
-		It("should successfully reconcile the resource", func() {
-			By("Reconciling the created resource")
-			controllerReconciler := &ClusterDatabaseServerReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
-
-			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			// TODO(user): Add more specific assertions depending on your controller's reconciliation logic.
-			// Example: If you expect a certain status condition after reconciliation, verify it here.
-		})
-	})
+		reconciler := &ClusterDatabaseServerReconciler{
+			Client:            k8sClient,
+			Recorder:          events.NewFakeRecorder(10),
+			Engines:           testEngines,
+			OperatorNamespace: operatorNamespace,
+		}
+		key := client.ObjectKeyFromObject(server)
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, key, server)).To(Succeed())
+		Expect(readyReason(server.Status.Conditions)).To(Equal(reason), "%+v", server.Status.Conditions)
+	},
+		Entry("with credentials there", true, reasonAvailable),
+		Entry("without credentials there", false, reasonInvalidConfiguration),
+	)
 })

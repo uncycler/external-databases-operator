@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -270,15 +271,70 @@ var _ = Describe("Manager", Ordered, func() {
 
 		// +kubebuilder:scaffold:e2e-webhooks-checks
 
-		// TODO: Customize the e2e test suite with scenarios specific to your project.
-		// Consider applying sample/CR(s) and check their status and/or verifying
-		// the reconciliation by using the metrics, i.e.:
-		// metricsOutput, err := getMetricsOutput()
-		// Expect(err).NotTo(HaveOccurred(), "Failed to retrieve logs from curl pod")
-		// Expect(metricsOutput).To(ContainSubstring(
-		//    fmt.Sprintf(`controller_runtime_reconcile_total{controller="%s",result="success"} 1`,
-		//    strings.ToLower(<Kind>),
-		// ))
+		It("should check database servers with its deployed permissions", func() {
+			run := func(args ...string) string {
+				GinkgoHelper()
+				output, err := utils.Run(exec.Command("kubectl", args...))
+				Expect(err).NotTo(HaveOccurred())
+				return output
+			}
+
+			// Best effort: AfterAll may already have removed the CRDs and the namespace.
+			cleanUp := func(args ...string) {
+				_, _ = utils.Run(exec.Command("kubectl", append([]string{"delete", "--ignore-not-found"}, args...)...))
+			}
+
+			By("running a PostgreSQL server")
+			run("run", "postgres", "-n", "default", "--image=postgres:18-alpine", "--port=5432", "--expose",
+				"--env=POSTGRES_PASSWORD=e2e-password")
+			DeferCleanup(cleanUp, "pod,service", "postgres", "-n", "default")
+
+			// The credentials exist only where each kind must read them from.
+			for _, server := range []struct{ kind, name, secretNamespace string }{
+				{"DatabaseServer", "e2e-namespaced", "default"},
+				{"ClusterDatabaseServer", "e2e-cluster", namespace},
+			} {
+				By("creating a " + server.kind)
+				run("create", "secret", "generic", server.name, "-n", server.secretNamespace,
+					"--from-literal=password=e2e-password")
+				DeferCleanup(cleanUp, "secret", server.name, "-n", server.secretNamespace)
+				manifest := exec.Command("kubectl", "apply", "-n", "default", "-f", "-")
+				manifest.Stdin = strings.NewReader(fmt.Sprintf(`
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: %s
+metadata:
+  name: %s
+spec:
+  engine: PostgreSQL
+  endpoints:
+    - host: postgres.default.svc
+  tls:
+    insecure: DisableTLS
+  admin:
+    username: postgres
+    authMethod: Password
+    secretRef:
+      name: %s
+  authMethods:
+    - Password
+`, server.kind, server.name, server.name))
+				_, err := utils.Run(manifest)
+				Expect(err).NotTo(HaveOccurred())
+				DeferCleanup(cleanUp, server.kind, server.name, "-n", "default")
+			}
+
+			for _, resource := range []string{"databaseserver/e2e-namespaced", "clusterdatabaseserver/e2e-cluster"} {
+				By("waiting for " + resource)
+				run("wait", resource, "-n", "default", "--for=condition=Ready", "--timeout=3m")
+				Expect(run("get", resource, "-n", "default", "-o",
+					`jsonpath={.status.conditions[?(@.type=="Insecure")].reason}`)).To(Equal("DisableTLS"))
+			}
+
+			By("finding the event")
+			Eventually(func() string {
+				return run("get", "events", "-n", "default", "--field-selector=reason=Available")
+			}).Should(ContainSubstring("e2e-namespaced"))
+		})
 	})
 })
 

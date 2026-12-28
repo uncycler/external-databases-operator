@@ -5,12 +5,24 @@ metadata:
   name: manager-role
 rules:
 - apiGroups:
+  - ""
+  resources:
+  - configmaps
+  - secrets
+  verbs:
+  - get
+- apiGroups:
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
   - external-databases.mautadine.com
   resources:
   - clusterdatabases
-  - clusterdatabaseservers
   - databases
-  - databaseservers
   - databaseusers
   verbs:
   - create
@@ -24,9 +36,7 @@ rules:
   - external-databases.mautadine.com
   resources:
   - clusterdatabases/finalizers
-  - clusterdatabaseservers/finalizers
   - databases/finalizers
-  - databaseservers/finalizers
   - databaseusers/finalizers
   verbs:
   - update
@@ -42,3 +52,12 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - external-databases.mautadine.com
+  resources:
+  - clusterdatabaseservers
+  - databaseservers
+  verbs:
+  - get
+  - list
+  - watch

@@ -1,7 +1,6 @@
 # Design
 
-Status: agreed on 2026-12-28. The PostgreSQL API types exist, the controllers do
-not act on them yet.
+Status: agreed on 2026-12-28. Only the PostgreSQL server check is implemented so far.
 
 ## Purpose
 

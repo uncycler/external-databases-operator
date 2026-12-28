@@ -3,8 +3,8 @@
 A Kubernetes operator that manages databases, users and permissions on database
 servers it does not run, and delivers credentials that pods can mount directly.
 
-> **Status: early development.** The PostgreSQL API is defined and
-> validated, but the controllers do nothing yet.
+> **Status: early development.** The operator can check that a PostgreSQL
+> server is manageable. It does not create databases or users yet.
 
 ## Goals
 
@@ -22,7 +22,7 @@ You need Go (the version in [go.mod](go.mod) or later), Docker and make.
 
 ```sh
 make manifests generate   # regenerate CRDs, RBAC and deepcopy code
-make test                 # unit tests against a local API server
+make test                 # tests against a local API server and real databases in Docker
 make lint                 # golangci-lint
 make help                 # every other target
 ```
