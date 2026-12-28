@@ -56,6 +56,13 @@ const (
 	reasonSettingsMismatch       = "SettingsMismatch"
 	reasonNotAllowed             = "NotAllowed"
 	reasonOperationFailed        = "OperationFailed"
+	reasonAuthMethodNotAllowed   = "AuthMethodNotAllowed"
+	reasonNotSupported           = "NotSupported"
+	reasonDatabaseNotReady       = "DatabaseNotReady"
+	reasonObjectsMissing         = "ObjectsMissing"
+	reasonSecretConflict         = "SecretConflict"
+	reasonPermissionsApplied     = "PermissionsApplied"
+	reasonCredentialsReady       = "CredentialsReady"
 )
 
 const (

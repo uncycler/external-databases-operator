@@ -137,6 +137,11 @@ func Start(ctx context.Context, version string) (*Server, error) {
 
 // Connect opens a connection to a database, as a user that logs in with Password.
 func (s *Server) Connect(ctx context.Context, user, database string) (*pgx.Conn, error) {
+	return s.ConnectWith(ctx, user, Password, database)
+}
+
+// ConnectWith opens a connection to a database.
+func (s *Server) ConnectWith(ctx context.Context, user, password, database string) (*pgx.Conn, error) {
 	cfg, err := pgx.ParseConfig("sslmode=disable")
 	if err != nil {
 		return nil, err
@@ -144,7 +149,7 @@ func (s *Server) Connect(ctx context.Context, user, database string) (*pgx.Conn,
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(s.CA.PEM)
 	cfg.Host, cfg.Port = s.Host, uint16(s.Port)
-	cfg.User, cfg.Password, cfg.Database = user, Password, database
+	cfg.User, cfg.Password, cfg.Database = user, password, database
 	cfg.TLSConfig = &tls.Config{RootCAs: roots, ServerName: s.Host, MinVersion: tls.VersionTLS12}
 	cfg.Fallbacks = nil
 	return pgx.ConnectConfig(ctx, cfg)

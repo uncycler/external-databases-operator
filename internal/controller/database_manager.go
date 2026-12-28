@@ -136,25 +136,10 @@ func (r *databaseManager) ensure(
 		return s, desired, engine.DatabaseState{}, err
 	}
 
-	server, err := r.getServer(ctx, db.serverKind, db.GetNamespace(), db.serverName)
-	switch {
-	case err != nil:
-		return fail(nil, err)
-	case server == nil:
-		return fail(nil, problemf(reasonServerNotFound, "%s %s does not exist", db.serverKind, db.serverName))
-	case server.deleting:
-		return fail(server, problemf(reasonServerDeleting, "%s %s is being deleted", db.serverKind, db.serverName))
-	case server.clusterWide && db.GetNamespace() != "":
-		allowed, err := r.namespaceAllowed(ctx, server.allowed, db.GetNamespace())
-		if err != nil {
-			return fail(server, err)
-		}
-		if !allowed {
-			return fail(server, problemf(reasonNamespaceNotAllowed, "%s %s does not allow namespace %s",
-				db.serverKind, db.serverName, db.GetNamespace()))
-		}
+	server, err := r.usableServer(ctx, db.serverKind, db.GetNamespace(), db.serverName)
+	if err != nil {
+		return fail(server, err)
 	}
-
 	eng, cfg, err := r.connection(ctx, server.spec, server.refNamespace)
 	if err != nil {
 		return fail(server, err)

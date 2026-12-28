@@ -284,26 +284,33 @@ func ensureOwnerRole(ctx context.Context, q querier, name string, role roleInfo,
 	}
 
 	// An admin that is not a superuser needs this to create databases for the role, and to work on
-	// what the role owns. Since PostgreSQL 16, creating a role no longer implies it.
-	var version int
-	if err := q.QueryRow(ctx, `SELECT current_setting('server_version_num')::int`).Scan(&version); err != nil {
-		return fmt.Errorf("reading server version: %w", err)
+	// what the role owns.
+	return joinRole(ctx, q, name)
+}
+
+// joinRole gives the admin the rights of a role. Since PostgreSQL 16, creating a role no longer
+// implies that.
+func joinRole(ctx context.Context, q querier, name string) error {
+	version, err := serverVersion(ctx, q)
+	if err != nil {
+		return err
 	}
-	privileges, options := `USAGE`, ``
+	privilege, options := privilegeUsage, ``
 	if version >= 160000 {
-		privileges, options = `SET`, ` WITH INHERIT TRUE, SET TRUE`
+		privilege, options = `SET`, ` WITH INHERIT TRUE, SET TRUE`
 	}
 	var member bool
 	if err := q.QueryRow(ctx, `
 		SELECT pg_catalog.pg_has_role(current_user, $1::name, 'USAGE')
-			AND pg_catalog.pg_has_role(current_user, $1::name, $2)`, name, privileges,
+			AND pg_catalog.pg_has_role(current_user, $1::name, $2)`, name, privilege,
 	).Scan(&member); err != nil {
-		return fmt.Errorf("checking membership of owner role: %w", err)
+		return fmt.Errorf("checking membership of role %q: %w", name, err)
 	}
-	if !member {
-		if err := execf(ctx, q, `GRANT %I TO CURRENT_USER`+options, name); err != nil {
-			return fmt.Errorf("joining owner role: %w", err)
-		}
+	if member {
+		return nil
+	}
+	if err := execf(ctx, q, `GRANT %I TO CURRENT_USER`+options, name); err != nil {
+		return fmt.Errorf("joining role %q: %w", name, err)
 	}
 	return nil
 }

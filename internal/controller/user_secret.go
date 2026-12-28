@@ -1,0 +1,243 @@
+/*
+Copyright 2026 The external-databases-operator Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"fmt"
+	"net"
+	"net/url"
+	"regexp"
+	"strconv"
+	"text/template"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+
+	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
+)
+
+const (
+	labelManagedBy = "app.kubernetes.io/managed-by"
+	managedBy      = "external-databases-operator"
+
+	// These annotations of the Secret record the last password change. They are written together
+	// with the password, so an interrupted rotation is completed instead of started again.
+	annotationPasswordChangedAt = "external-databases.mautadine.com/password-changed-at"
+	annotationRotateRequest     = "external-databases.mautadine.com/rotate-request"
+
+	defaultPostgreSQLPort = 5432
+)
+
+// generatedPassword matches what newPassword returns. Anything else in the Secret was put there by
+// someone, and is replaced.
+var generatedPassword = regexp.MustCompile(`^[A-Z2-7]{26,}$`)
+
+// newPassword returns a password with at least 128 bits of randomness, safe in URLs and shells.
+func newPassword() string { return rand.Text() }
+
+// credentials is what goes into the Secret of a user.
+type credentials struct {
+	server   *externaldatabasesv1alpha1.DatabaseServerSpec
+	ca       []byte
+	username string
+	password string
+	database string // empty when the user has no database
+}
+
+// data returns the content of the Secret. The templates see the standard keys.
+func (c credentials) data(templates map[string]string) (map[string][]byte, error) {
+	endpoint := c.server.Endpoints[0]
+	port := int32(defaultPostgreSQLPort)
+	if endpoint.Port != nil {
+		port = *endpoint.Port
+	}
+	values := map[string]string{
+		"type":            "postgresql",
+		"host":            endpoint.Host,
+		"port":            strconv.Itoa(int(port)),
+		"username":        c.username,
+		secretKeyPassword: c.password,
+	}
+	sslMode := "verify-full"
+	if c.server.TLS != nil {
+		switch c.server.TLS.Insecure {
+		case externaldatabasesv1alpha1.InsecureSkipVerify:
+			sslMode = "require"
+		case externaldatabasesv1alpha1.InsecureDisableTLS:
+			sslMode = "disable"
+		}
+	}
+	uri := url.URL{
+		Scheme:   "postgresql",
+		User:     url.UserPassword(c.username, c.password),
+		Host:     net.JoinHostPort(endpoint.Host, values["port"]),
+		RawQuery: "sslmode=" + sslMode,
+	}
+	if c.database != "" {
+		values["database"] = c.database
+		uri.Path = "/" + c.database
+	}
+	values["uri"] = uri.String()
+	if c.ca != nil {
+		values["ca.crt"] = string(c.ca)
+	}
+
+	data := make(map[string][]byte, len(values)+len(templates))
+	for key, value := range values {
+		data[key] = []byte(value)
+	}
+	for key, text := range templates {
+		parsed, err := template.New(key).Option("missingkey=error").Parse(text)
+		if err != nil {
+			return nil, problemf(reasonInvalidConfiguration, "invalid template: %w", err)
+		}
+		var out bytes.Buffer
+		if err := parsed.Execute(&out, values); err != nil {
+			return nil, problemf(reasonInvalidConfiguration, "invalid template: %w", err)
+		}
+		data[key] = out.Bytes()
+	}
+	return data, nil
+}
+
+func secretName(user *externaldatabasesv1alpha1.DatabaseUser) string {
+	if user.Spec.Secret != nil && user.Spec.Secret.Name != "" {
+		return user.Spec.Secret.Name
+	}
+	return user.Name
+}
+
+// getSecret returns the Secret of the user, or nil when it does not exist. A Secret that belongs to
+// someone else is a problem, since writing to it would destroy its content.
+func (r *userManager) getSecret(
+	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser,
+) (*corev1.Secret, error) {
+	secret := &corev1.Secret{}
+	err := r.Get(ctx, client.ObjectKey{Namespace: user.Namespace, Name: secretName(user)}, secret)
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The Retain policy leaves a Secret behind that a new resource can adopt.
+	released := metav1.GetControllerOf(secret) == nil && secret.Labels[labelManagedBy] == managedBy &&
+		user.Spec.AdoptionPolicy == externaldatabasesv1alpha1.AdoptionPolicyAdopt
+	if !metav1.IsControlledBy(secret, user) && !released {
+		return nil, problemf(reasonSecretConflict,
+			"Secret %s already exists and does not belong to this resource", secret.Name)
+	}
+	return secret, nil
+}
+
+// passwordChange decides which password to use. The time is that of its last change.
+func passwordChange(
+	user *externaldatabasesv1alpha1.DatabaseUser, secret *corev1.Secret, username string, now time.Time,
+) (password string, changedAt time.Time, changed bool) {
+	if secret == nil {
+		return newPassword(), now, true
+	}
+	password = string(secret.Data[secretKeyPassword])
+	changedAt, err := time.Parse(time.RFC3339, secret.Annotations[annotationPasswordChangedAt])
+	request := user.Annotations[externaldatabasesv1alpha1.RotatePasswordAnnotation]
+
+	due := false
+	if rotation := user.Spec.PasswordRotation; rotation != nil {
+		due = !now.Before(changedAt.Add(rotation.Interval.Duration))
+	}
+	switch {
+	case err != nil,
+		!generatedPassword.MatchString(password),
+		// A new name is the answer to leaked credentials, so nothing old may be reused.
+		string(secret.Data["username"]) != username,
+		request != "" && request != secret.Annotations[annotationRotateRequest],
+		due:
+		return newPassword(), now, true
+	}
+	return password, changedAt, false
+}
+
+// writeSecret creates or updates the Secret, and does nothing when it is up to date.
+func (r *userManager) writeSecret(
+	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, existing *corev1.Secret,
+	data map[string][]byte, passwordChangedAt time.Time,
+) error {
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: user.Namespace, Name: secretName(user)}}
+	if existing != nil {
+		secret = existing.DeepCopy()
+	}
+	if secret.Labels == nil {
+		secret.Labels = map[string]string{}
+	}
+	if secret.Annotations == nil {
+		secret.Annotations = map[string]string{}
+	}
+	secret.Labels[labelManagedBy] = managedBy
+	secret.Annotations[annotationPasswordChangedAt] = passwordChangedAt.UTC().Format(time.RFC3339)
+	secret.Annotations[annotationRotateRequest] = user.Annotations[externaldatabasesv1alpha1.RotatePasswordAnnotation]
+	secret.Data = data
+	if err := controllerutil.SetControllerReference(user, secret, r.Scheme()); err != nil {
+		return fmt.Errorf("owning Secret: %w", err)
+	}
+	switch {
+	case existing == nil:
+		return r.Create(ctx, secret)
+	case equality.Semantic.DeepEqual(existing, secret):
+		return nil
+	default:
+		return r.Update(ctx, secret)
+	}
+}
+
+// forgetSecret handles a Secret the user no longer needs. It is deleted, or kept without an owner.
+func (r *userManager) forgetSecret(
+	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, name string, keep bool,
+) error {
+	secret := &corev1.Secret{}
+	if err := r.Get(ctx, client.ObjectKey{Namespace: user.Namespace, Name: name}, secret); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if !metav1.IsControlledBy(secret, user) {
+		return nil
+	}
+	if keep {
+		if err := controllerutil.RemoveControllerReference(user, secret, r.Scheme()); err != nil {
+			return err
+		}
+		return r.Update(ctx, secret)
+	}
+	return client.IgnoreNotFound(r.Delete(ctx, secret, client.Preconditions{UID: &secret.UID}))
+}
+
+// untilRotation returns how long the password may still be used, or fallback if that is sooner.
+func untilRotation(
+	user *externaldatabasesv1alpha1.DatabaseUser, now time.Time, fallback time.Duration,
+) time.Duration {
+	if user.Spec.PasswordRotation == nil || user.Status.PasswordChangedAt == nil {
+		return fallback
+	}
+	due := user.Status.PasswordChangedAt.Add(user.Spec.PasswordRotation.Interval.Duration)
+	return min(fallback, max(due.Sub(now), time.Second))
+}

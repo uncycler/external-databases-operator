@@ -22,5 +22,4 @@ spec:
       name: postgres-admin
   # Users get the first method unless they select another one.
   authMethods:
-    - MTLS
     - Password

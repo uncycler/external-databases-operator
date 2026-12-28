@@ -246,8 +246,8 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.DatabaseUserReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		ServerAccess: access,
+		Recorder:     mgr.GetEventRecorder("databaseuser"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "databaseuser")
 		os.Exit(1)

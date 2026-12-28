@@ -356,6 +356,47 @@ spec:
 			}
 			Expect(listDatabases()).To(ContainSubstring("e2e-shop"))
 
+			By("creating a user, and logging in with nothing but its Secret")
+			user := exec.Command("kubectl", "apply", "-n", "default", "-f", "-")
+			user.Stdin = strings.NewReader(`
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseUser
+metadata:
+  name: e2e-app
+spec:
+  serverRef:
+    kind: ClusterDatabaseServer
+    name: e2e-cluster
+  grants:
+    - databaseRef:
+        name: e2e-shop
+      access: Owner
+`)
+			_, err = utils.Run(user)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(cleanUp, "databaseuser", "e2e-app", "-n", "default")
+			run("wait", "databaseuser/e2e-app", "-n", "default", "--for=condition=Ready", "--timeout=3m")
+			run("run", "e2e-client", "-n", "default", "--image=postgres:18-alpine", "--restart=Never", "--overrides", `{
+				"spec": {
+					"containers": [{
+						"name": "e2e-client",
+						"image": "postgres:18-alpine",
+						"command": ["sh", "-c", "psql \"$(cat /credentials/uri)\" -Atc 'CREATE TABLE t (id int)' -c 'SELECT session_user'"],
+						"volumeMounts": [{"name": "credentials", "mountPath": "/credentials"}]
+					}],
+					"volumes": [{"name": "credentials", "secret": {"secretName": "e2e-app"}}]
+				}
+			}`)
+			DeferCleanup(cleanUp, "pod", "e2e-client", "-n", "default")
+			run("wait", "pod/e2e-client", "-n", "default", "--for=jsonpath={.status.phase}=Succeeded", "--timeout=2m")
+			Expect(run("logs", "e2e-client", "-n", "default")).To(ContainSubstring("default-e2e-app"))
+
+			By("deleting the user, with its Secret")
+			run("delete", "databaseuser", "e2e-app", "-n", "default", "--timeout=1m")
+			run("wait", "secret/e2e-app", "-n", "default", "--for=delete", "--timeout=1m")
+			Expect(run("exec", "postgres", "-n", "default", "--", "psql", "-U", "postgres", "-Atc",
+				"SELECT rolname FROM pg_roles")).NotTo(ContainSubstring("default-e2e-app"))
+
 			By("deleting the server first, which waits for the database")
 			run("delete", "clusterdatabaseserver", "e2e-cluster", "--wait=false")
 			Eventually(func() string {

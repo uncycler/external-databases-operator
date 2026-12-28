@@ -8,7 +8,6 @@ rules:
   - ""
   resources:
   - configmaps
-  - secrets
   verbs:
   - get
 - apiGroups:
@@ -19,6 +18,15 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - delete
+  - get
+  - update
 - apiGroups:
   - events.k8s.io
   resources:
@@ -33,6 +41,7 @@ rules:
   - clusterdatabaseservers
   - databases
   - databaseservers
+  - databaseusers
   verbs:
   - get
   - list
@@ -50,18 +59,6 @@ rules:
   - get
   - patch
   - update
-- apiGroups:
-  - external-databases.mautadine.com
-  resources:
-  - databaseusers
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - patch
-  - update
-  - watch
 - apiGroups:
   - external-databases.mautadine.com
   resources:

@@ -73,27 +73,30 @@ func serverDependents(ctx context.Context, c client.Client, kind, namespace, nam
 	return found, nil
 }
 
-// databaseDependents lists the users with permissions on a database.
-func databaseDependents(ctx context.Context, c client.Client, kind, namespace, name string) ([]string, error) {
+// usesDatabase reports whether a user has permissions on a database.
+func usesDatabase(user *externaldatabasesv1alpha1.DatabaseUser, kind, name string) bool {
 	matches := func(ref externaldatabasesv1alpha1.DatabaseReference) bool {
 		return ref.Kind == kind && ref.Name == name
 	}
+	if slices.ContainsFunc(user.Spec.Grants, func(g externaldatabasesv1alpha1.DatabaseGrant) bool {
+		return matches(g.DatabaseRef)
+	}) {
+		return true
+	}
+	return user.Spec.PostgreSQL != nil && slices.ContainsFunc(user.Spec.PostgreSQL.Grants,
+		func(g externaldatabasesv1alpha1.PostgreSQLGrant) bool { return matches(g.DatabaseRef) })
+}
+
+// databaseDependents lists the users with permissions on a database.
+func databaseDependents(ctx context.Context, c client.Client, kind, namespace, name string) ([]string, error) {
 	users := &externaldatabasesv1alpha1.DatabaseUserList{}
 	if err := c.List(ctx, users, client.InNamespace(namespace)); err != nil {
 		return nil, err
 	}
 	var found []string
 	for i := range users.Items {
-		user := &users.Items[i]
-		uses := slices.ContainsFunc(user.Spec.Grants, func(g externaldatabasesv1alpha1.DatabaseGrant) bool {
-			return matches(g.DatabaseRef)
-		})
-		if user.Spec.PostgreSQL != nil {
-			uses = uses || slices.ContainsFunc(user.Spec.PostgreSQL.Grants,
-				func(g externaldatabasesv1alpha1.PostgreSQLGrant) bool { return matches(g.DatabaseRef) })
-		}
-		if uses {
-			found = append(found, describe(kindDatabaseUser, user))
+		if usesDatabase(&users.Items[i], kind, name) {
+			found = append(found, describe(kindDatabaseUser, &users.Items[i]))
 		}
 	}
 	slices.Sort(found)

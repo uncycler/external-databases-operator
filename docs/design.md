@@ -1,7 +1,7 @@
 # Design
 
-Status: agreed on 2026-12-28. For now, the operator checks
-PostgreSQL servers and manages databases on them. Users come next.
+Status: agreed on 2026-12-28. For now, the operator manages databases and users with
+passwords on PostgreSQL. mTLS comes next.
 
 ## Purpose
 
@@ -160,7 +160,9 @@ and custom Go templates.
 
 ### Password rotation
 
-On demand, or on a schedule that is off by default. MySQL 8 and Redis accept the
+On demand, by changing the value of the annotation
+`external-databases.mautadine.com/rotate-password`, or on a schedule that is off
+by default. MySQL 8 and Redis accept the
 old and new passwords during an overlap. PostgreSQL and MongoDB do not, so new
 connections may fail until the pod reads the updated Secret.
 
@@ -175,6 +177,11 @@ connections may fail until the pod reads the updated Secret.
   server, and manual changes are reverted.
 - **Deleting a database:** the default is `Retain`. Dropping data requires
   `deletionPolicy: Delete`.
+- **Withdrawn access:** when `allowedNamespaces` no longer includes the namespace
+  of an existing user, the user reports it and keeps its access. Delete the user
+  to end it.
+- **Keeping a user:** with `Retain`, the user and its Secret both stay. A new
+  resource can adopt them.
 - **Deleting a user:** the default is `Delete`. Login is blocked and sessions are
   ended first. On PostgreSQL, owned objects move to a non-login owner role that
   the operator creates per database, then the user is dropped. If the transfer

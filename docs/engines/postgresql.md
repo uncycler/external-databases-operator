@@ -105,3 +105,99 @@ By default, deleting the resource keeps the database. With
 | `NamespaceNotAllowed` | The server's `allowedNamespaces` does not include the namespace |
 | `DependentsExist` | Deletion waits for the resources in the message |
 | `OperationFailed` | PostgreSQL refused a statement, see the message |
+
+## What happens to a user
+
+For each `DatabaseUser`, the operator creates a role named `<namespace>-<name>`
+by default, and a Secret beside the resource. The ID of the resource is stored in
+the comment of the role, as for databases.
+
+The server only receives a hash of the password, never the password itself, so it
+cannot appear in the server's logs.
+
+### Permissions
+
+| Preset | Allows |
+|---|---|
+| `ReadOnly` | Reading all tables, views and sequences |
+| `ReadWrite` | The same, plus inserting, updating and deleting rows, and temporary tables |
+| `Owner` | Everything in the database, including its schema |
+
+- Presets cover all schemas, and objects created later by an `Owner`. Objects
+  created by other roles are covered at the next check, within 10 minutes by
+  default.
+- An `Owner` acts as the owner role of the database, so whatever it creates
+  belongs to that role. Several owners can therefore change each other's tables.
+- `spec.postgresql` adds native privileges and memberships. If a grant names a
+  table that does not exist yet, the user still gets its Secret, and the reason is
+  `ObjectsMissing` until the table exists.
+
+**The permissions are exactly those of the resource.** The operator reverts manual
+changes on databases, schemas, tables, columns, sequences, functions, default
+privileges and memberships. Adopting a user removes the permissions it had.
+
+### Using the credentials
+
+Mount the Secret as a volume:
+
+```yaml
+spec:
+  containers:
+    - name: app
+      image: example.com/app
+      env:
+        # Only needed when the Secret contains ca.crt.
+        - name: PGSSLROOTCERT
+          value: /credentials/ca.crt
+      volumeMounts:
+        - name: credentials
+          mountPath: /credentials
+          readOnly: true
+  volumes:
+    - name: credentials
+      secret:
+        secretName: shop-api-postgres
+```
+
+The key `uri` works with libpq and most drivers. Prefer a volume over environment
+variables: a volume follows password changes, while variables keep the value from
+when the pod started.
+
+For other formats, add templates to the resource:
+
+```yaml
+spec:
+  secret:
+    templates:
+      jdbc-url: "jdbc:postgresql://{{ .host }}:{{ .port }}/{{ .database }}?sslmode=verify-full"
+```
+
+### Changing the password
+
+```sh
+kubectl annotate databaseuser <name> --overwrite \
+  external-databases.mautadine.com/rotate-password="$(date +%s)"
+```
+
+`spec.passwordRotation.interval` does it on a schedule. PostgreSQL accepts only
+one password per user. Open connections continue, but new ones fail until the pod
+reads the new Secret, which can take a minute or two.
+
+If credentials leaked, change the password. To also end the open sessions, set
+another `spec.username`: the operator creates the new user, then blocks and drops
+the old one.
+
+### Deleting a user
+
+By default, deleting the resource blocks the login, ends the sessions, gives the
+user's objects to the owner of each database, then drops the role. No data is
+lost. If a step fails, the user stays blocked and the status says why.
+
+| `Ready` reason | Meaning |
+|---|---|
+| `AuthMethodNotAllowed` | The server's `authMethods` does not include the method |
+| `NotSupported` | The operator does not support the method yet |
+| `DatabaseNotReady` | A referenced database is missing or not created yet |
+| `ObjectsMissing` | A native grant names something that does not exist yet |
+| `SecretConflict` | A Secret with the same name belongs to something else |
+| `AuthenticationFailed` | The server refuses the new user, often because of `pg_hba.conf` |

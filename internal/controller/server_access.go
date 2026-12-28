@@ -78,6 +78,29 @@ func (r *ServerAccess) getServer(ctx context.Context, kind, namespace, name stri
 	return &server{spec: &obj.Spec, refNamespace: namespace, deleting: !obj.DeletionTimestamp.IsZero()}, nil
 }
 
+// usableServer returns the server a resource in namespace may use. With an error, it still returns
+// the server if it exists. The namespace is empty for cluster-wide resources.
+func (r *ServerAccess) usableServer(ctx context.Context, kind, namespace, name string) (*server, error) {
+	server, err := r.getServer(ctx, kind, namespace, name)
+	switch {
+	case err != nil:
+		return nil, err
+	case server == nil:
+		return nil, problemf(reasonServerNotFound, "%s %s does not exist", kind, name)
+	case server.deleting:
+		return server, problemf(reasonServerDeleting, "%s %s is being deleted", kind, name)
+	case server.clusterWide && namespace != "":
+		allowed, err := r.namespaceAllowed(ctx, server.allowed, namespace)
+		if err != nil {
+			return server, err
+		}
+		if !allowed {
+			return server, problemf(reasonNamespaceNotAllowed, "%s %s does not allow namespace %s", kind, name, namespace)
+		}
+	}
+	return server, nil
+}
+
 // namespaceAllowed reports whether a namespace may use a cluster-wide resource.
 func (r *ServerAccess) namespaceAllowed(
 	ctx context.Context, allowed *externaldatabasesv1alpha1.AllowedNamespaces, name string,
@@ -186,6 +209,22 @@ func (r *ServerAccess) tlsConfig(
 		return cfg, nil
 	}
 
+	caPEM, err := r.serverCA(ctx, spec, refNamespace)
+	if err != nil {
+		return nil, err
+	}
+	cfg.RootCAs = x509.NewCertPool()
+	cfg.RootCAs.AppendCertsFromPEM(caPEM)
+	return cfg, nil
+}
+
+// serverCA returns the CA certificate that signed the server's, or nil when none is configured.
+func (r *ServerAccess) serverCA(
+	ctx context.Context, spec *externaldatabasesv1alpha1.ServerTLS, refNamespace string,
+) ([]byte, error) {
+	if spec == nil || spec.CARef == nil {
+		return nil, nil
+	}
 	ref := spec.CARef
 	var caPEM []byte
 	if ref.Kind == "ConfigMap" {
@@ -201,11 +240,10 @@ func (r *ServerAccess) tlsConfig(
 		}
 		caPEM = secret.Data[ref.Key]
 	}
-	cfg.RootCAs = x509.NewCertPool()
-	if !cfg.RootCAs.AppendCertsFromPEM(caPEM) {
+	if !x509.NewCertPool().AppendCertsFromPEM(caPEM) {
 		return nil, problemf(reasonInvalidConfiguration, "%s %s/%s has no PEM certificate in key %q", ref.Kind, refNamespace, ref.Name, ref.Key)
 	}
-	return cfg, nil
+	return caPEM, nil
 }
 
 // getReferenced reads an object, and reports a missing one as a problem.

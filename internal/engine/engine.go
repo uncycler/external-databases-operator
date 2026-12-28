@@ -100,6 +100,60 @@ type DatabaseState struct {
 	Adopted bool
 }
 
+// AccessLevel is a permission preset on a database.
+type AccessLevel int
+
+// Access levels, from the weakest to the strongest.
+const (
+	// AccessConnect only allows logging in to the database.
+	AccessConnect AccessLevel = iota
+	AccessReadOnly
+	AccessReadWrite
+	AccessOwner
+)
+
+// DatabaseAccess gives a user a preset on a database that the operator manages.
+type DatabaseAccess struct {
+	Database  string
+	OwnerRole string
+	Level     AccessLevel
+}
+
+// PostgreSQLGrant is a native grant on objects of one schema.
+type PostgreSQLGrant struct {
+	Database string
+	Schema   string
+	// ObjectType is Schema, Table, Sequence or Function.
+	ObjectType string
+	// Objects is empty for all objects of the schema, including future ones.
+	Objects    []string
+	Privileges []string
+}
+
+// User is the desired state of a user, without its credentials.
+type User struct {
+	Name string
+	// ResourceID, Adopt and PreviouslyOwned work as for Database.
+	ResourceID      string
+	Adopt           bool
+	PreviouslyOwned bool
+
+	// Access has one entry per database, including those that only appear in native grants.
+	Access []DatabaseAccess
+
+	PostgreSQLGrants   []PostgreSQLGrant
+	PostgreSQLMemberOf []string
+}
+
+// UserState describes a user after EnsureUser.
+type UserState struct {
+	// Adopted is true when the user existed before the operator managed it.
+	Adopted bool
+	// MissingObjects lists what native grants refer to but does not exist yet. Everything else was
+	// applied.
+	MissingObjects []string
+}
+
 // Engine manages one kind of database server. Every error wraps ErrConnection or ErrAuthentication
 // when the server could not be used.
 type Engine interface {
@@ -113,4 +167,18 @@ type Engine interface {
 	// DropDatabase drops a database and its data, but only if the resource owns it. It returns false
 	// when it left an existing database alone.
 	DropDatabase(ctx context.Context, cfg Config, db Database) (bool, error)
+
+	// EnsureUser creates or updates a user, and makes its permissions exactly the requested ones. A
+	// new user cannot log in before it gets credentials.
+	EnsureUser(ctx context.Context, cfg Config, user User) (UserState, error)
+
+	// SetPassword changes the password of a user that EnsureUser accepted.
+	SetPassword(ctx context.Context, cfg Config, username, password string) error
+
+	// CheckLogin logs in with the credentials in cfg, which are those of a user.
+	CheckLogin(ctx context.Context, cfg Config) error
+
+	// DropUsers drops the users that belong to the resource, except one, and returns their names. It
+	// blocks them first, and keeps the objects they own.
+	DropUsers(ctx context.Context, cfg Config, resourceID, except string) ([]string, error)
 }

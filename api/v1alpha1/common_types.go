@@ -42,6 +42,8 @@ const (
 	// ForceDeleteAnnotation, when "true" on a deleted resource, removes it without waiting for
 	// dependents or cleaning up the server.
 	ForceDeleteAnnotation = "external-databases.mautadine.com/force-delete"
+	// RotatePasswordAnnotation on a DatabaseUser changes the password each time its value changes.
+	RotatePasswordAnnotation = "external-databases.mautadine.com/rotate-password"
 )
 
 // Engine is a supported database engine.
