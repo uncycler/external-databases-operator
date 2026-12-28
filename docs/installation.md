@@ -55,7 +55,8 @@ keys `tls.crt` and `tls.key`.
 ## Check signatures
 
 Images and charts are signed with [cosign](https://docs.sigstore.dev/) by the
-release workflow of this repository, without a long-lived key:
+release workflow of this repository, without a long-lived key. Checking them needs
+cosign 3 or later:
 
 ```sh
 cosign verify docker.io/uncycler/external-databases-operator:v0.0.1 \

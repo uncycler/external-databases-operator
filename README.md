@@ -17,6 +17,97 @@ servers it does not run, and delivers credentials that pods can mount directly.
 The full design, including what is out of scope and the delivery order, is in
 [docs/design.md](docs/design.md).
 
+## Installation with Helm
+
+You need Kubernetes 1.30 or later, Helm 3.8 or later, and permission to create
+CRDs and cluster roles. Install the operator once per cluster.
+
+### Install
+
+```sh
+helm install external-databases-operator \
+  oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.1 \
+  --namespace external-databases-operator-system --create-namespace --wait
+```
+
+Check that both replicas are ready:
+
+```sh
+kubectl get pods -n external-databases-operator-system
+```
+
+### Configure
+
+List every setting with its default value:
+
+```sh
+helm show values oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.1
+```
+
+Put your changes in a file, and add `--values values.yaml` to the install command.
+For example, to limit which Secrets the operator can use, and to let the Prometheus
+operator collect metrics:
+
+```yaml
+# values.yaml
+secretAccess:
+  clusterWide: false
+  # Every namespace with a DatabaseServer or DatabaseUser. They must exist already.
+  namespaces: [team-a, team-b]
+metrics:
+  serviceMonitor:
+    enabled: true
+```
+
+### After the installation
+
+- **Back up the client CA.** The operator creates it at the first start, in the
+  Secret `external-databases-operator-client-ca`. If it is lost, every database
+  server has to trust a new one.
+- **Let database servers trust the CA**, if users log in with certificates. This
+  prints it:
+
+  ```sh
+  kubectl get configmap external-databases-operator-client-ca \
+    -n external-databases-operator-system -o jsonpath='{.data.ca\.crt}'
+  ```
+
+- **Declare your first server, database and user**, as shown in the
+  [PostgreSQL guide](docs/engines/postgresql.md).
+
+### Upgrade
+
+This updates the CRDs too. Pass your values file again:
+
+```sh
+helm upgrade external-databases-operator \
+  oci://registry-1.docker.io/uncycler/external-databases-operator --version <version> \
+  --namespace external-databases-operator-system --values values.yaml --wait
+```
+
+### Uninstall
+
+```sh
+helm uninstall external-databases-operator --namespace external-databases-operator-system
+```
+
+The CRDs and your resources stay in the cluster, and nothing changes on the
+database servers. To remove everything, first delete your resources while the
+operator still runs, so that it can clean up on the servers. Databases are only
+dropped if their `deletionPolicy` is `Delete`. After uninstalling, delete the CRDs:
+
+```sh
+kubectl delete crd \
+  databaseusers.external-databases.mautadine.com \
+  databases.external-databases.mautadine.com \
+  clusterdatabases.external-databases.mautadine.com \
+  databaseservers.external-databases.mautadine.com \
+  clusterdatabaseservers.external-databases.mautadine.com
+```
+
+[docs/installation.md](docs/installation.md) covers plain manifests without Helm,
+signatures, your own CA and metrics.
+
 ## Documentation
 
 - [Installation](docs/installation.md)
