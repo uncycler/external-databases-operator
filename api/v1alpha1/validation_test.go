@@ -336,6 +336,28 @@ var _ = Describe("DatabaseUser", func() {
 		Entry("valid template", func(u *DatabaseUserSpec) {
 			u.Secret = &CredentialsSecret{Templates: map[string]string{"JDBC_URL": "jdbc:{{ .host }}"}}
 		}, ""),
+		Entry("Secret metadata", func(u *DatabaseUserSpec) {
+			u.Secret = &CredentialsSecret{
+				Labels:      map[string]LabelValue{"team": "shop", "example.com/tier": ""},
+				Annotations: map[string]string{"reflector.v1.k8s.emberstack.com/reflection-allowed": "true, always"},
+			}
+		}, ""),
+		Entry("invalid label name", func(u *DatabaseUserSpec) {
+			u.Secret = &CredentialsSecret{Labels: map[string]LabelValue{"a b": "x"}}
+		}, "valid Kubernetes label names"),
+		Entry("invalid label value", func(u *DatabaseUserSpec) {
+			u.Secret = &CredentialsSecret{Labels: map[string]LabelValue{"a": "x y"}}
+		}, "should match"),
+		Entry("label of the operator", func(u *DatabaseUserSpec) {
+			u.Secret = &CredentialsSecret{Labels: map[string]LabelValue{"app.kubernetes.io/managed-by": "x"}}
+		}, "reserved for the operator"),
+		Entry("invalid annotation name", func(u *DatabaseUserSpec) {
+			u.Secret = &CredentialsSecret{Annotations: map[string]string{"a/b/c": "x"}}
+		}, "valid Kubernetes annotation names"),
+		Entry("annotation of the operator", func(u *DatabaseUserSpec) {
+			u.Secret = &CredentialsSecret{Annotations: map[string]string{
+				"external-databases.mautadine.com/password-changed-at": "x"}}
+		}, "reserved for the operator"),
 		Entry("template replacing a standard key", func(u *DatabaseUserSpec) {
 			u.Secret = &CredentialsSecret{Templates: map[string]string{"password": "x"}}
 		}, "cannot replace standard keys"),

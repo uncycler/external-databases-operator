@@ -272,6 +272,19 @@ spec:
               secret:
                 description: secret configures the generated Secret.
                 properties:
+                  annotations:
+                    additionalProperties:
+                      type: string
+                    description: annotations to add to the Secret. Annotations added
+                      by others are left alone.
+                    maxProperties: 32
+                    type: object
+                    x-kubernetes-validations:
+                    - message: annotation names must be valid Kubernetes annotation
+                        names
+                      rule: self.all(k, size(k) <= 317 && k.matches('^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$'))
+                    - message: this annotation is reserved for the operator
+                      rule: self.all(k, !k.startsWith('external-databases.mautadine.com/'))
                   formats:
                     description: formats to add for clients that cannot read tls.crt
                       and tls.key. Only used with MTLS.
@@ -285,6 +298,22 @@ spec:
                     maxItems: 2
                     type: array
                     x-kubernetes-list-type: set
+                  labels:
+                    additionalProperties:
+                      description: LabelValue is the value of a Kubernetes label.
+                      maxLength: 63
+                      pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
+                      type: string
+                    description: labels to add to the Secret. Labels added by others
+                      are left alone.
+                    maxProperties: 32
+                    type: object
+                    x-kubernetes-validations:
+                    - message: label names must be valid Kubernetes label names
+                      rule: self.all(k, size(k) <= 317 && k.matches('^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$'))
+                    - message: this label is reserved for the operator
+                      rule: self.all(k, !k.startsWith('external-databases.mautadine.com/')
+                        && k != 'app.kubernetes.io/managed-by')
                   name:
                     description: name of the Secret. Defaults to the name of the DatabaseUser.
                     maxLength: 253

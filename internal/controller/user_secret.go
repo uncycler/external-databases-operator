@@ -22,10 +22,13 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"text/template"
 	"time"
 
@@ -47,6 +50,11 @@ const (
 	// with the password, so an interrupted rotation is completed instead of started again.
 	annotationPasswordChangedAt = "external-databases.mautadine.com/password-changed-at"
 	annotationRotateRequest     = "external-databases.mautadine.com/rotate-request"
+
+	// These annotations of the Secret name the labels and annotations that come from the resource, so
+	// that they can be removed again without touching those of others.
+	annotationAppliedLabels      = "external-databases.mautadine.com/applied-labels"
+	annotationAppliedAnnotations = "external-databases.mautadine.com/applied-annotations"
 
 	defaultPostgreSQLPort = 5432
 )
@@ -206,6 +214,7 @@ func (r *userManager) writeSecret(
 	if secret.Annotations == nil {
 		secret.Annotations = map[string]string{}
 	}
+	applyMetadata(secret, user.Spec.Secret)
 	secret.Labels[labelManagedBy] = managedBy
 	delete(secret.Annotations, annotationPasswordChangedAt)
 	delete(secret.Annotations, annotationRotateRequest)
@@ -217,14 +226,43 @@ func (r *userManager) writeSecret(
 	if err := controllerutil.SetControllerReference(user, secret, r.Scheme()); err != nil {
 		return fmt.Errorf("owning Secret: %w", err)
 	}
+	var err error
 	switch {
 	case existing == nil:
-		return r.Create(ctx, secret)
-	case equality.Semantic.DeepEqual(existing, secret):
-		return nil
-	default:
-		return r.Update(ctx, secret)
+		err = r.Create(ctx, secret)
+	case !equality.Semantic.DeepEqual(existing, secret):
+		err = r.Update(ctx, secret)
 	}
+	if apierrors.IsInvalid(err) {
+		return problemf(reasonInvalidConfiguration, "the Secret was refused: %w", err)
+	}
+	return err
+}
+
+// applyMetadata sets the labels and annotations the user asked for, and removes those they no longer
+// ask for.
+func applyMetadata(secret *corev1.Secret, spec *externaldatabasesv1alpha1.CredentialsSecret) {
+	var labels, annotations map[string]string
+	if spec != nil {
+		annotations = spec.Annotations
+		labels = make(map[string]string, len(spec.Labels))
+		for name, value := range spec.Labels {
+			labels[name] = string(value)
+		}
+	}
+	apply := func(current, wanted map[string]string, record string) {
+		for name := range strings.SplitSeq(secret.Annotations[record], ",") {
+			delete(current, name)
+		}
+		maps.Copy(current, wanted)
+		if len(wanted) == 0 {
+			delete(secret.Annotations, record)
+			return
+		}
+		secret.Annotations[record] = strings.Join(slices.Sorted(maps.Keys(wanted)), ",")
+	}
+	apply(secret.Labels, labels, annotationAppliedLabels)
+	apply(secret.Annotations, annotations, annotationAppliedAnnotations)
 }
 
 // forgetSecret handles a Secret the user no longer needs. It is deleted, or kept without an owner.

@@ -175,6 +175,43 @@ var _ = Describe("DatabaseUser controller", func() {
 		Expect(loginError(name, password(getSecret("moved")), dbName)).To(Succeed())
 	})
 
+	It("manages the labels and annotations of the Secret, and leaves those of others alone", func() {
+		user := create(func(s *spec) {
+			s.Secret = &externaldatabasesv1alpha1.CredentialsSecret{
+				Labels:      map[string]externaldatabasesv1alpha1.LabelValue{"team": "shop", "tier": "db"},
+				Annotations: map[string]string{"example.com/copy": "yes", "example.com/note": "a, b"},
+			}
+		})
+		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
+		secret := getSecret("app")
+		Expect(secret.Labels).To(Equal(map[string]string{"team": "shop", "tier": "db", labelManagedBy: managedBy}))
+		Expect(secret.Annotations).To(And(
+			HaveKeyWithValue("example.com/copy", "yes"), HaveKeyWithValue("example.com/note", "a, b")))
+		oldPassword := password(secret)
+
+		By("reverting changes, but keeping what others added")
+		secret.Labels["team"], secret.Labels["other"] = "changed", "label"
+		secret.Annotations["other"] = "annotation"
+		Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
+		Expect(getSecret("app").Labels).To(And(HaveKeyWithValue("team", "shop"), HaveKeyWithValue("other", "label")))
+
+		By("removing those that are no longer in the resource")
+		user.Spec.Secret.Labels = map[string]externaldatabasesv1alpha1.LabelValue{"team": "shop"}
+		user.Spec.Secret.Annotations = nil
+		Expect(k8sClient.Update(ctx, user)).To(Succeed())
+		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
+		secret = getSecret("app")
+		Expect(secret.Labels).To(Equal(map[string]string{"team": "shop", "other": "label", labelManagedBy: managedBy}))
+		Expect(secret.Annotations).To(HaveKeyWithValue("other", "annotation"))
+		Expect(secret.Annotations).NotTo(Or(HaveKey("example.com/copy"), HaveKey("example.com/note"),
+			HaveKey(annotationAppliedAnnotations)))
+		Expect(password(secret)).To(Equal(oldPassword), "metadata must not replace the password")
+		version := secret.ResourceVersion
+		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
+		Expect(getSecret("app").ResourceVersion).To(Equal(version))
+	})
+
 	It("repairs a deleted Secret, and a password changed on either side", func() {
 		user := create()
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable))

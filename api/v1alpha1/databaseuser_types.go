@@ -147,6 +147,11 @@ const (
 	SecretFormatPKCS12 SecretFormat = "PKCS12"
 )
 
+// LabelValue is the value of a Kubernetes label.
+// +kubebuilder:validation:MaxLength=63
+// +kubebuilder:validation:Pattern=`^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$`
+type LabelValue string
+
 // CredentialsSecret configures the generated Secret.
 type CredentialsSecret struct {
 	// name of the Secret. Defaults to the name of the DatabaseUser.
@@ -155,6 +160,20 @@ type CredentialsSecret struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +optional
 	Name string `json:"name,omitempty"`
+
+	// labels to add to the Secret. Labels added by others are left alone.
+	// +kubebuilder:validation:MaxProperties=32
+	// +kubebuilder:validation:XValidation:rule="self.all(k, size(k) <= 317 && k.matches('^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$'))",message="label names must be valid Kubernetes label names"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !k.startsWith('external-databases.mautadine.com/') && k != 'app.kubernetes.io/managed-by')",message="this label is reserved for the operator"
+	// +optional
+	Labels map[string]LabelValue `json:"labels,omitempty"`
+
+	// annotations to add to the Secret. Annotations added by others are left alone.
+	// +kubebuilder:validation:MaxProperties=32
+	// +kubebuilder:validation:XValidation:rule="self.all(k, size(k) <= 317 && k.matches('^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$'))",message="annotation names must be valid Kubernetes annotation names"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !k.startsWith('external-databases.mautadine.com/'))",message="this annotation is reserved for the operator"
+	// +optional
+	Annotations map[string]string `json:"annotations,omitempty"`
 
 	// formats to add for clients that cannot read tls.crt and tls.key. Only used with MTLS.
 	// +kubebuilder:validation:MaxItems=2

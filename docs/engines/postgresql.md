@@ -99,6 +99,7 @@ kubectl describe databaseserver <name>
 | `AuthenticationFailed` | The server refused the credentials |
 | `InsufficientPrivileges` | The admin role lacks `CREATEROLE` or `CREATEDB` |
 | `EngineDisabled` | The operator runs without this engine |
+| `AccessDenied` | The operator may not use Secrets in this namespace, see [installation](../installation.md#limit-access-to-secrets) |
 
 A failed check is repeated every minute, so a fix shows up without changing the
 resource.
@@ -242,6 +243,20 @@ spec:
     templates:
       jdbc-url: "jdbc:postgresql://{{ .host }}:{{ .port }}/{{ .database }}?sslmode=verify-full"
 ```
+
+To let other tools find or copy the Secret, give it labels and annotations:
+
+```yaml
+spec:
+  secret:
+    labels:
+      team: shop
+    annotations:
+      reloader.stakater.com/match: "true"
+```
+
+The operator removes them from the Secret when you remove them here, and leaves
+those added by others alone.
 
 ### Changing the password
 
