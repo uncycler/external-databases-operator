@@ -8,7 +8,7 @@ metadata:
 spec:
   serverRef:
     name: postgres-sample
-  authMethod: Password
+  authMethod: MTLS
   grants:
     - databaseRef:
         name: shop-sample

@@ -18,7 +18,9 @@ package controller
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -33,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
+	"github.com/uncycler/external-databases-operator/internal/ca"
 	"github.com/uncycler/external-databases-operator/internal/engine"
 	"github.com/uncycler/external-databases-operator/internal/naming"
 )
@@ -67,8 +70,9 @@ func (r *userManager) reconcile(
 	if server != nil {
 		serverSpec = server.spec
 	}
+	var renewAt time.Time
 	if err == nil {
-		err = r.ensure(ctx, user, server)
+		renewAt, err = r.ensure(ctx, user, server)
 	}
 	if err != nil {
 		problem, ok := errors.AsType[*problem](err)
@@ -89,7 +93,14 @@ func (r *userManager) reconcile(
 	}
 	recordReadyChange(r.Recorder, user, "EnsureUser", original.Status.Conditions, user.Status.Conditions)
 	result := requeue(serverSpec, user.Status.Conditions)
-	result.RequeueAfter = untilRotation(user, r.Now(), result.RequeueAfter)
+	if !renewAt.IsZero() {
+		result.RequeueAfter = min(result.RequeueAfter, max(renewAt.Sub(r.Now()), time.Second))
+	}
+	if expiry := user.Status.CertificateExpiresAt; expiry != nil {
+		certificateExpiry.WithLabelValues(user.Namespace, user.Name).Set(float64(expiry.Unix()))
+	} else {
+		certificateExpiry.DeleteLabelValues(user.Namespace, user.Name)
+	}
 	return result, nil
 }
 
@@ -105,48 +116,66 @@ func setUserCondition(
 	})
 }
 
-// ensure makes the user, its permissions and its Secret match the resource. It updates the status in
-// memory as it goes, so that what was done is recorded even if a later step fails.
+// ensure makes the user, its permissions and its Secret match the resource, and returns when the
+// credentials must be renewed. It updates the status in memory as it goes, so that what was done is
+// recorded even if a later step fails.
 func (r *userManager) ensure(
 	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, server *server,
-) error {
+) (renewAt time.Time, err error) {
 	// Everything that can be checked without the server comes first.
 	method, err := authMethod(user, server.spec)
 	if err != nil {
-		return err
+		return renewAt, err
+	}
+	if err := r.checkSharedNames(ctx, user, server, method); err != nil {
+		return renewAt, err
 	}
 	desired, err := r.desiredUser(ctx, user)
 	if err != nil {
-		return err
+		return renewAt, err
 	}
 	secret, err := r.getSecret(ctx, user)
 	if err != nil {
-		return err
+		return renewAt, err
 	}
 	creds := credentials{server: server.spec, username: desired.Name}
 	if len(desired.Access) > 0 {
 		creds.database = desired.Access[0].Database
 	}
 	if creds.ca, err = r.serverCA(ctx, server.spec.TLS, server.refNamespace); err != nil {
-		return err
+		return renewAt, err
 	}
-	var templates map[string]string
+	var authority *ca.Authority
+	if method == externaldatabasesv1alpha1.AuthMethodMTLS {
+		cas, err := r.ClientCA.load(ctx)
+		if err != nil {
+			return renewAt, err
+		}
+		if authority, err = cas.forServer(server.spec); err != nil {
+			return renewAt, err
+		}
+	} else {
+		creds.password = "only used to check the templates"
+	}
+	var secretSpec externaldatabasesv1alpha1.CredentialsSecret
 	if user.Spec.Secret != nil {
-		templates = user.Spec.Secret.Templates
+		secretSpec = *user.Spec.Secret
 	}
-	if _, err := creds.data(templates); err != nil {
-		return err
+	if _, err := creds.data(secretSpec.Templates); err != nil {
+		return renewAt, err
 	}
 	eng, admin, err := r.connection(ctx, server.spec, server.refNamespace)
 	if err != nil {
-		return err
+		return renewAt, err
 	}
+
+	creds.maintenance = admin.MaintenanceDatabase
 
 	engineCtx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	state, err := eng.EnsureUser(engineCtx, admin, desired)
 	if err != nil {
-		return userProblem(user, externaldatabasesv1alpha1.ConditionPermissionsApplied, engineProblem(err))
+		return renewAt, userProblem(user, externaldatabasesv1alpha1.ConditionPermissionsApplied, engineProblem(err))
 	}
 	user.Status.Username = desired.Name
 	user.Status.AuthMethod = method
@@ -155,27 +184,8 @@ func (r *userManager) ensure(
 		user.Status.Ownership = externaldatabasesv1alpha1.OwnershipAdopted
 	}
 
-	// The Secret is written before the password is set. If the operator stops in between, the next
-	// check finds that the password does not work, and sets it.
-	password, changedAt, changed := passwordChange(user, secret, desired.Name, r.Now())
-	creds.password = password
-	data, err := creds.data(templates)
-	if err != nil {
-		return err
-	}
-	if err := r.writeSecret(ctx, user, secret, data, changedAt); err != nil {
-		return err
-	}
-	if old := user.Status.SecretName; old != "" && old != secretName(user) {
-		if err := r.forgetSecret(ctx, user, old, false); err != nil {
-			return err
-		}
-	}
-	user.Status.SecretName = secretName(user)
-	user.Status.PasswordChangedAt = &metav1.Time{Time: changedAt.Truncate(time.Second)}
-
 	login := admin
-	login.Username, login.Password = desired.Name, password
+	login.Username, login.Password = desired.Name, ""
 	if creds.database != "" {
 		login.MaintenanceDatabase = creds.database
 	}
@@ -183,14 +193,14 @@ func (r *userManager) ensure(
 		login.TLS = login.TLS.Clone()
 		login.TLS.Certificates = nil // those of the admin
 	}
-	if err := r.applyPassword(engineCtx, eng, admin, login, changed); err != nil {
-		return userProblem(user, externaldatabasesv1alpha1.ConditionAuthenticated, engineProblem(err))
+	if authority != nil {
+		renewAt, err = r.ensureCertificate(engineCtx, user, secret, creds, secretSpec, authority, eng, admin, login)
+	} else {
+		renewAt, err = r.ensurePassword(engineCtx, user, secret, creds, secretSpec, eng, admin, login)
 	}
-	if changed && secret != nil {
-		r.Recorder.Eventf(user, nil, corev1.EventTypeNormal, "PasswordChanged", "EnsureUser", "The password was changed")
+	if err != nil {
+		return renewAt, err
 	}
-	setUserCondition(user, externaldatabasesv1alpha1.ConditionCredentialsReady, reasonCredentialsReady,
-		"The Secret holds the current credentials", true)
 	setUserCondition(user, externaldatabasesv1alpha1.ConditionAuthenticated, reasonAuthenticated,
 		"The user can log in", true)
 
@@ -201,15 +211,116 @@ func (r *userManager) ensure(
 			"Dropped previous user %s", strings.Join(dropped, ", "))
 	}
 	if err != nil {
-		return engineProblem(err)
+		return renewAt, engineProblem(err)
 	}
 
 	if len(state.MissingObjects) > 0 {
-		return userProblem(user, externaldatabasesv1alpha1.ConditionPermissionsApplied, problemf(reasonObjectsMissing,
+		return renewAt, userProblem(user, externaldatabasesv1alpha1.ConditionPermissionsApplied, problemf(reasonObjectsMissing,
 			"grants refer to objects that do not exist yet: %s", strings.Join(state.MissingObjects, ", ")))
 	}
 	setUserCondition(user, externaldatabasesv1alpha1.ConditionPermissionsApplied, reasonPermissionsApplied,
 		"The permissions match the resource", true)
+	return renewAt, nil
+}
+
+// ensurePassword writes the Secret of a user that has a password, and makes sure that it works. The
+// Secret comes first: if the operator stops in between, the next check finds that the password does
+// not work, and sets it.
+func (r *userManager) ensurePassword(
+	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, secret *corev1.Secret, creds credentials,
+	secretSpec externaldatabasesv1alpha1.CredentialsSecret, eng engine.Engine, admin, login engine.Config,
+) (renewAt time.Time, err error) {
+	password, changedAt, changed := passwordChange(user, secret, creds.username, r.Now())
+	if user.Spec.PasswordRotation != nil {
+		renewAt = changedAt.Add(user.Spec.PasswordRotation.Interval.Duration)
+	}
+	creds.password, login.Password = password, password
+	data, err := creds.data(secretSpec.Templates)
+	if err != nil {
+		return renewAt, err
+	}
+	if err := r.replaceSecret(ctx, user, secret, data, &changedAt); err != nil {
+		return renewAt, err
+	}
+	user.Status.PasswordChangedAt = &metav1.Time{Time: changedAt.Truncate(time.Second)}
+	user.Status.CertificateExpiresAt = nil
+	if err := applyPassword(ctx, eng, admin, login, changed); err != nil {
+		return renewAt, userProblem(user, externaldatabasesv1alpha1.ConditionAuthenticated, engineProblem(err))
+	}
+	if changed && secret != nil {
+		r.Recorder.Eventf(user, nil, corev1.EventTypeNormal, "PasswordChanged", "EnsureUser", "The password was changed")
+	}
+	return renewAt, nil
+}
+
+// ensureCertificate writes the Secret of a user that has a certificate, and checks that the server
+// accepts it.
+func (r *userManager) ensureCertificate(
+	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, secret *corev1.Secret, creds credentials,
+	secretSpec externaldatabasesv1alpha1.CredentialsSecret, authority *ca.Authority,
+	eng engine.Engine, admin, login engine.Config,
+) (renewAt time.Time, err error) {
+	lifetime := certificateLifetime(user)
+	pair := currentCertificate(secret)
+	if pair != nil && certificateValid(pair.Leaf, creds.username, authority, lifetime, r.Now()) {
+		creds.cert, creds.key = secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey]
+	} else {
+		// The user may have had a password before. It goes first, because nothing would show later
+		// that it is still there.
+		if err := eng.SetPassword(ctx, admin, creds.username, ""); err != nil {
+			return renewAt, userProblem(user, externaldatabasesv1alpha1.ConditionAuthenticated, engineProblem(err))
+		}
+		if creds.cert, creds.key, err = authority.Issue(creds.username, lifetime, r.Now()); err != nil {
+			return renewAt, problemf(reasonClientCAUnavailable, "issuing a certificate: %w", err)
+		}
+		issued, err := tls.X509KeyPair(creds.cert, creds.key)
+		if err != nil {
+			return renewAt, err
+		}
+		pair = &issued
+	}
+	renewAt = ca.RenewAt(pair.Leaf)
+
+	data, err := creds.data(secretSpec.Templates)
+	if err != nil {
+		return renewAt, err
+	}
+	if err := addFormats(data, secretSpec.Formats, pair, secret); err != nil {
+		return renewAt, err
+	}
+	if err := r.replaceSecret(ctx, user, secret, data, nil); err != nil {
+		return renewAt, err
+	}
+	user.Status.PasswordChangedAt = nil
+	user.Status.CertificateExpiresAt = &metav1.Time{Time: pair.Leaf.NotAfter}
+
+	login.TLS.Certificates = []tls.Certificate{*pair}
+	if err := eng.CheckLogin(ctx, login); err != nil {
+		if errors.Is(err, engine.ErrAuthentication) {
+			err = fmt.Errorf("the server must trust the client CA %s, and accept certificates for this user: %w",
+				authority.Fingerprint(), err)
+		}
+		return renewAt, userProblem(user, externaldatabasesv1alpha1.ConditionAuthenticated, engineProblem(err))
+	}
+	return renewAt, nil
+}
+
+// replaceSecret writes the Secret, and removes the previous one after a change of name.
+func (r *userManager) replaceSecret(
+	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, existing *corev1.Secret,
+	data map[string][]byte, passwordChangedAt *time.Time,
+) error {
+	if err := r.writeSecret(ctx, user, existing, data, passwordChangedAt); err != nil {
+		return err
+	}
+	if old := user.Status.SecretName; old != "" && old != secretName(user) {
+		if err := r.forgetSecret(ctx, user, old, false); err != nil {
+			return err
+		}
+	}
+	user.Status.SecretName = secretName(user)
+	setUserCondition(user, externaldatabasesv1alpha1.ConditionCredentialsReady, reasonCredentialsReady,
+		"The Secret holds the current credentials", true)
 	return nil
 }
 
@@ -222,7 +333,7 @@ func userProblem(user *externaldatabasesv1alpha1.DatabaseUser, conditionType str
 }
 
 // applyPassword makes sure that the user can log in. A password that already works is left alone.
-func (r *userManager) applyPassword(
+func applyPassword(
 	ctx context.Context, eng engine.Engine, admin, login engine.Config, changed bool,
 ) error {
 	if !changed {
@@ -248,10 +359,6 @@ func authMethod(
 	}
 	if !slices.Contains(server.AuthMethods, method) {
 		return "", problemf(reasonAuthMethodNotAllowed, "the server does not allow users to authenticate with %s", method)
-	}
-	if method != externaldatabasesv1alpha1.AuthMethodPassword {
-		return "", problemf(reasonNotSupported,
-			"this version of the operator cannot authenticate users with %s yet", method)
 	}
 	return method, nil
 }
@@ -413,6 +520,7 @@ func (r *userManager) release(
 	if err := removeFinalizer(ctx, r.Client, user); err != nil {
 		return err
 	}
+	certificateExpiry.DeleteLabelValues(user.Namespace, user.Name)
 	r.Recorder.Eventf(user, nil, eventType, reason, "Delete", "%s", message)
 	return nil
 }

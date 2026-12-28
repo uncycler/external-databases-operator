@@ -36,6 +36,9 @@ type ClusterDatabaseServerReconciler struct {
 // +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=clusterdatabaseservers,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=external-databases.mautadine.com,resources=clusterdatabaseservers/status,verbs=get;update;patch
 
+// The operator publishes the client CA in its own namespace.
+// +kubebuilder:rbac:groups="",namespace=system,resources=configmaps,verbs=create;update
+
 // Reconcile logs in to the server and records the result in the status.
 func (r *ClusterDatabaseServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	server := &externaldatabasesv1alpha1.ClusterDatabaseServer{}

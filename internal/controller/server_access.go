@@ -41,6 +41,8 @@ type Engines map[externaldatabasesv1alpha1.Engine]engine.Engine
 type ServerAccess struct {
 	client.Client
 	Engines Engines
+	// ClientCA signs the certificates of users.
+	ClientCA *ClientCAStore
 	// OperatorNamespace holds the Secrets and ConfigMaps referenced by cluster-wide servers.
 	OperatorNamespace string
 }

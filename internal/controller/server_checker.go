@@ -153,7 +153,43 @@ func (r *serverChecker) check(
 			"The admin account lacks: "+strings.Join(info.MissingPrivileges, ", "))
 		return nil
 	}
+	if err := r.reportClientCA(ctx, spec, status); err != nil {
+		problem, ok := errors.AsType[*problem](err)
+		if !ok {
+			return err
+		}
+		set(ready, metav1.ConditionFalse, problem.reason, problem.Error())
+		return nil
+	}
 	set(ready, metav1.ConditionTrue, reasonAvailable, "The server can be managed")
+	return nil
+}
+
+// reportClientCA shows which CA the server must trust for client certificates.
+func (r *serverChecker) reportClientCA(
+	ctx context.Context,
+	spec *externaldatabasesv1alpha1.DatabaseServerSpec,
+	status *externaldatabasesv1alpha1.DatabaseServerStatus,
+) error {
+	status.ClientCA, status.NextClientCA = "", ""
+	if !allowsMTLS(spec) {
+		return nil
+	}
+	cas, err := r.ClientCA.load(ctx)
+	if err != nil {
+		return err
+	}
+	if cas.next != nil {
+		status.NextClientCA = cas.next.Fingerprint()
+	}
+	authority, err := cas.forServer(spec)
+	if err != nil {
+		return err
+	}
+	status.ClientCA = authority.Fingerprint()
+	if status.ClientCA == status.NextClientCA {
+		status.NextClientCA = ""
+	}
 	return nil
 }
 

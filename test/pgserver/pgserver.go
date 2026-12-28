@@ -30,6 +30,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -48,6 +49,7 @@ const (
 	// PlaintextUser may only connect without TLS.
 	PlaintextUser = "plaintext"
 	SuperUser     = "postgres"
+	CertGroup     = "cert_users"
 	Password      = "test-password"
 )
 
@@ -56,18 +58,24 @@ CREATE ROLE operator LOGIN CREATEROLE CREATEDB PASSWORD 'test-password';
 CREATE ROLE cert_operator LOGIN CREATEROLE CREATEDB;
 CREATE ROLE limited LOGIN PASSWORD 'test-password';
 CREATE ROLE plaintext LOGIN CREATEROLE CREATEDB PASSWORD 'test-password';
+CREATE ROLE cert_users NOLOGIN;
+GRANT cert_users TO operator WITH ADMIN OPTION;
 `
 
-const hba = `
+// HBA is the access configuration. Members of CertGroup must use a certificate.
+const HBA = `
 local     all all                         trust
+hostssl   all operator      all           scram-sha-256
+hostssl   all +cert_users   all           cert
 hostssl   all cert_operator all           cert
 hostnossl all plaintext     all           scram-sha-256
 hostssl   all plaintext     all           reject
 hostssl   all all           all           scram-sha-256
 `
 
-// PostgreSQL refuses a key it does not own, and files are copied into the container as root.
-const entrypoint = `
+// Entrypoint starts PostgreSQL with the files in /setup. PostgreSQL refuses a key it does not own, and
+// files are copied into the container as root.
+const Entrypoint = `
 install -d -o postgres -m 700 /tls
 install -o postgres -m 600 /setup/* /tls/
 exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tls/server.crt \
@@ -79,13 +87,19 @@ type Server struct {
 	Host string
 	Port int32
 	// CA signed the server's certificate, and the server trusts it for client certificates.
-	CA        *CA
+	CA *CA
+	// NextCA is also trusted for client certificates.
+	NextCA    *CA
 	container testcontainers.Container
 }
 
 // Start runs the given major version of PostgreSQL.
 func Start(ctx context.Context, version string) (*Server, error) {
 	ca, err := NewCA()
+	if err != nil {
+		return nil, err
+	}
+	nextCA, err := NewCA()
 	if err != nil {
 		return nil, err
 	}
@@ -103,12 +117,12 @@ func Start(ctx context.Context, version string) (*Server, error) {
 			Image:        "postgres:" + version + "-alpine",
 			ExposedPorts: []string{"5432/tcp"},
 			Env:          map[string]string{"POSTGRES_PASSWORD": Password},
-			Entrypoint:   []string{"sh", "-ec", entrypoint},
+			Entrypoint:   []string{"sh", "-ec", Entrypoint},
 			Files: []testcontainers.ContainerFile{
-				file("/setup/ca.crt", ca.PEM),
+				file("/setup/ca.crt", slices.Concat(ca.PEM, nextCA.PEM)),
 				file("/setup/server.crt", cert),
 				file("/setup/server.key", key),
-				file("/setup/pg_hba.conf", []byte(hba)),
+				file("/setup/pg_hba.conf", []byte(HBA)),
 				file("/docker-entrypoint-initdb.d/init.sql", []byte(initSQL)),
 			},
 			// The first occurrence is the temporary server that runs init.sql.
@@ -119,7 +133,7 @@ func Start(ctx context.Context, version string) (*Server, error) {
 		},
 		Started: true,
 	})
-	s := &Server{CA: ca, container: container}
+	s := &Server{CA: ca, NextCA: nextCA, container: container}
 	if err != nil {
 		_ = s.Stop()
 		return nil, fmt.Errorf("starting PostgreSQL %s: %w", version, err)
@@ -204,7 +218,7 @@ func NewCA() (*CA, error) {
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: "test CA"},
 		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign,
@@ -220,6 +234,12 @@ func NewCA() (*CA, error) {
 	return &CA{PEM: encodePEM("CERTIFICATE", der), cert: cert, key: key}, nil
 }
 
+// KeyPEM returns the private key of the CA.
+func (ca *CA) KeyPEM() ([]byte, error) {
+	der, err := x509.MarshalPKCS8PrivateKey(ca.key)
+	return encodePEM("PRIVATE KEY", der), err
+}
+
 // Issue returns a PEM certificate and key, valid for clients and for a server with that host name.
 func (ca *CA) Issue(commonName string) (cert, key []byte, err error) {
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -231,7 +251,7 @@ func (ca *CA) Issue(commonName string) (cert, key []byte, err error) {
 		Subject:      pkix.Name{CommonName: commonName},
 		DNSNames:     []string{commonName},
 		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 	}, ca.cert, leafKey.Public(), ca.key)

@@ -141,9 +141,9 @@ type PasswordRotation struct {
 type SecretFormat string
 
 const (
-	// SecretFormatCombinedPEM adds the certificate and key in a single PEM file.
+	// SecretFormatCombinedPEM adds the certificate and key in a single PEM file, tls.pem.
 	SecretFormatCombinedPEM SecretFormat = "CombinedPEM"
-	// SecretFormatPKCS12 adds a PKCS#12 keystore and its password.
+	// SecretFormatPKCS12 adds a PKCS#12 keystore, keystore.p12, and its keystore.password.
 	SecretFormatPKCS12 SecretFormat = "PKCS12"
 )
 
@@ -165,7 +165,7 @@ type CredentialsSecret struct {
 	// templates adds keys to the Secret. Each value is a Go template that can use the standard keys.
 	// +kubebuilder:validation:MaxProperties=32
 	// +kubebuilder:validation:XValidation:rule="self.all(k, size(k) <= 253 && k.matches('^[-._a-zA-Z0-9]+$'))",message="template names must be valid Secret keys"
-	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k in ['type', 'host', 'port', 'username', 'password', 'database', 'uri', 'ca.crt', 'tls.crt', 'tls.key']))",message="templates cannot replace standard keys"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k in ['type', 'host', 'port', 'username', 'password', 'database', 'uri', 'ca.crt', 'tls.crt', 'tls.key', 'tls.pem', 'keystore.p12', 'keystore.password']))",message="templates cannot replace standard keys"
 	// +optional
 	Templates map[string]string `json:"templates,omitempty"`
 }

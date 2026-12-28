@@ -40,6 +40,51 @@ hostssl  all       all                          all      scram-sha-256
 The server's certificate must be valid for the host name in the resource. If a
 private CA signed it, reference that CA in `spec.tls.caRef`.
 
+## Client certificates for users
+
+Users authenticate with certificates when `MTLS` is in the server's `authMethods`.
+
+1. Fetch the CA certificate of the operator, and install it as `ssl_ca_file`:
+
+   ```sh
+   kubectl get configmap external-databases-operator-client-ca \
+     -n external-databases-operator-system -o jsonpath='{.data.ca\.crt}' > client-ca.crt
+   ```
+
+   If `ssl_ca_file` already holds other CAs, append this one. Anyone with a
+   certificate from any of these CAs can log in under the name it contains.
+
+2. Ask for certificates in `pg_hba.conf`, then reload the configuration. When all
+   users except the admin have one:
+
+   ```
+   # TYPE   DATABASE  USER                         ADDRESS  METHOD
+   hostssl  all       external_databases_operator  all      scram-sha-256
+   hostssl  all       all                          all      cert
+   ```
+
+To mix certificates and passwords, create a role for the users that must have a
+certificate:
+
+```sql
+CREATE ROLE cert_users NOLOGIN;
+GRANT cert_users TO external_databases_operator WITH ADMIN OPTION;
+```
+
+```
+hostssl  all       external_databases_operator  all      scram-sha-256
+hostssl  all       +cert_users                  all      cert
+hostssl  all       all                          all      scram-sha-256
+```
+
+Then add `memberOf: [cert_users]` under `spec.postgresql` of these users. Keep the
+line of the admin first, because the grant makes it a member as well.
+
+**`pg_hba.conf` decides what a user must present.** With `cert`, a password never
+works. With `scram-sha-256`, a certificate never works alone, and the operator
+reports `AuthenticationFailed`. When a user moves from a password to a
+certificate, the operator also removes its password.
+
 ## Checking the result
 
 ```sh
@@ -159,6 +204,32 @@ spec:
         secretName: shop-api-postgres
 ```
 
+With a client certificate, point the client at the files, and make them readable
+for the group only. libpq refuses a key that everyone can read:
+
+```yaml
+spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    fsGroup: 1000
+  containers:
+    - name: app
+      env:
+        - {name: PGSSLCERT, value: /credentials/tls.crt}
+        - {name: PGSSLKEY, value: /credentials/tls.key}
+        - {name: PGSSLROOTCERT, value: /credentials/ca.crt}
+  volumes:
+    - name: credentials
+      secret:
+        secretName: shop-api-postgres
+        defaultMode: 0440
+```
+
+The certificate is renewed about 30 days before it expires. The files change by
+themselves, but an application that reads them only once must be restarted before
+then. For Java, add `PKCS12` to `spec.secret.formats`.
+
 The key `uri` works with libpq and most drivers. Prefer a volume over environment
 variables: a volume follows password changes, while variables keep the value from
 when the pod started.
@@ -183,8 +254,8 @@ kubectl annotate databaseuser <name> --overwrite \
 one password per user. Open connections continue, but new ones fail until the pod
 reads the new Secret, which can take a minute or two.
 
-If credentials leaked, change the password. To also end the open sessions, set
-another `spec.username`: the operator creates the new user, then blocks and drops
+If a password leaked, change it. If a certificate leaked, or to also end the open
+sessions, set another `spec.username`: the operator creates the new user, then blocks and drops
 the old one.
 
 ### Deleting a user
@@ -196,7 +267,8 @@ lost. If a step fails, the user stays blocked and the status says why.
 | `Ready` reason | Meaning |
 |---|---|
 | `AuthMethodNotAllowed` | The server's `authMethods` does not include the method |
-| `NotSupported` | The operator does not support the method yet |
+| `UsernameConflict` | The name is an admin account, or a user on another server has it, see the [design](../design.md#consequences-of-a-single-ca) |
+| `ClientCAUnavailable` | The Secret with the client CA is missing or invalid |
 | `DatabaseNotReady` | A referenced database is missing or not created yet |
 | `ObjectsMissing` | A native grant names something that does not exist yet |
 | `SecretConflict` | A Secret with the same name belongs to something else |

@@ -4,7 +4,7 @@ A Kubernetes operator that manages databases, users and permissions on database
 servers it does not run, and delivers credentials that pods can mount directly.
 
 > **Status: early development.** The operator manages databases and users on
-> PostgreSQL, with passwords. Client certificates (mTLS) come next.
+> PostgreSQL, with passwords or client certificates (mTLS). Nothing is released yet.
 
 ## Goals
 

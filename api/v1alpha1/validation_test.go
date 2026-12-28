@@ -166,6 +166,10 @@ var _ = Describe("DatabaseServer", func() {
 		Entry("duplicate auth methods", func(s *DatabaseServerSpec) {
 			s.AuthMethods = []AuthMethod{AuthMethodPassword, AuthMethodPassword}
 		}, "duplicates"),
+		Entry("fingerprint as printed by openssl", func(s *DatabaseServerSpec) {
+			s.ConfirmedClientCA = strings.Repeat("AB:", 31) + "AB"
+		}, ""),
+		Entry("invalid fingerprint", func(s *DatabaseServerSpec) { s.ConfirmedClientCA = "abcd" }, "should match"),
 		Entry("resync too frequent", func(s *DatabaseServerSpec) {
 			s.ResyncInterval = &metav1.Duration{Duration: time.Second}
 		}, "at least 1m"),

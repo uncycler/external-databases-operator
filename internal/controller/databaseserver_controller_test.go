@@ -39,6 +39,7 @@ import (
 func testAccess(operatorNamespace string) ServerAccess {
 	return ServerAccess{
 		Client:            k8sClient,
+		ClientCA:          &ClientCAStore{Client: k8sClient, Namespace: operatorNamespace, Now: time.Now},
 		Engines:           Engines{externaldatabasesv1alpha1.EnginePostgreSQL: postgresql.Engine{}},
 		OperatorNamespace: operatorNamespace,
 	}

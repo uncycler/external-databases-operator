@@ -1,7 +1,7 @@
 # Design
 
-Status: agreed on 2026-12-28. For now, the operator manages databases and users with
-passwords on PostgreSQL. mTLS comes next.
+Status: agreed on 2026-12-28. For now, the operator manages databases and users on
+PostgreSQL, with passwords or client certificates.
 
 ## Purpose
 
@@ -112,38 +112,58 @@ operator's namespace. Each engine documents a least-privilege admin role.
 
 ## Certificates
 
-The operator has one built-in CA, which can be replaced with a supplied one. The
-key is stored in a Secret in the operator's namespace only.
+The operator has one built-in CA for client certificates, which can be replaced
+with a supplied one. The key is stored in the Secret
+`external-databases-operator-client-ca`, in the operator's namespace only. The
+certificate is published in a ConfigMap with the same name.
 
 **The database admin makes each server trust the CA.** The operator publishes the
-CA certificate, documents the setup per engine, and tests the result.
+certificate, documents the setup per engine, and tests the result for each user.
+
+If the Secret is lost after its certificate was published, the operator reports it
+and does not create a new CA, because no server would trust it. **Back this Secret
+up**, or be ready to update every server.
 
 ### Consequences of a single CA
 
 Every server that trusts the CA accepts any valid certificate it signed, so the
-username is the only barrier between servers. For mTLS users the operator refuses:
+username is the only barrier between servers. The operator refuses:
 
-- a username already used by a `DatabaseUser` on another server, unless the
-  resource explicitly allows it
-- a username that matches the admin account of any server
+- a username that a `DatabaseUser` on another server already uses, when both
+  servers accept certificates and at least one of the two users has one, unless
+  the resource sets `allowSharedUsername`
+- a certificate in the name of the admin account of any server, without exception
 
 These checks cover one operator instance. Use a separate CA for each cluster.
 
-### Lifetime and rotation
+### Lifetime and renewal
 
-Client certificates last 90 days and are renewed after 60. The lifetime can be
-shortened per user.
-
-CA rotation:
-
-1. The operator publishes a bundle with the old and new CA certificates.
-2. The database admin installs the bundle on a server.
-3. The platform team confirms that server, and the operator signs its client
-   certificates with the new CA.
-4. The old CA is retired once every server is confirmed.
+Client certificates last 90 days and are renewed after two thirds of that, so
+after 60 days. The lifetime can be shortened per user.
 
 Renewal does not invalidate an earlier certificate. If one leaks, change the
 username, which removes the old database user.
+
+### CA rotation
+
+1. Someone asks for it by changing the annotation
+   `external-databases.mautadine.com/rotate-ca` on the Secret. The operator
+   creates the next CA and publishes both certificates within a minute.
+2. The database admin installs the bundle on a server.
+3. The platform team copies `status.nextClientCA` of that server to
+   `spec.confirmedClientCA`. The operator then signs the certificates of its users
+   with the next CA.
+4. Once every server that accepts certificates is confirmed, the next CA replaces
+   the current one, and servers no longer need to trust the old one.
+
+A fingerprint that does not belong to a CA of the operator is refused.
+
+### Supplying a CA
+
+Create the Secret, with `tls.crt` and `tls.key`, before the first start. The
+operator then only reads it. To rotate it, add `next.crt` and `next.key`, follow
+steps 2 and 3, then move them to `tls.crt` and `tls.key`. Do not let another tool
+replace the key on its own, since that skips the confirmation of the servers.
 
 ## Credentials Secret
 
@@ -154,9 +174,10 @@ One Secret is created beside each `DatabaseUser` and mounted as a normal volume.
 | `type`, `host`, `port`, `username`, `database`, `uri`, `ca.crt` | Where they apply |
 | `password` | Password authentication |
 | `tls.crt`, `tls.key` | mTLS |
+| `tls.pem` | mTLS with the format `CombinedPEM`, for MongoDB clients |
+| `keystore.p12`, `keystore.password` | mTLS with the format `PKCS12`, for Java |
 
-Optional outputs are a combined PEM file for MongoDB clients, PKCS#12 for Java,
-and custom Go templates.
+Custom Go templates can add more keys.
 
 ### Password rotation
 
@@ -199,6 +220,8 @@ connections may fail until the pod reads the updated Secret.
 - A `Ready` condition, plus conditions for connection, authentication,
   permissions and credentials
 - Kubernetes events, and Prometheus metrics that include certificate expiry
+- The metrics `external_databases_user_certificate_expiry_timestamp_seconds` and
+  `external_databases_client_ca_expiry_timestamp_seconds`, to alert on
 - Credentials never appear in logs, events or status
 - Helm chart and plain manifests, with signed multi-arch images
 - Two replicas with leader election

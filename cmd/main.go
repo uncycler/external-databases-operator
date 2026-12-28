@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -226,7 +227,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	clientCA := &controller.ClientCAStore{Client: mgr.GetClient(), Namespace: operatorNamespace, Now: time.Now}
+	if err := mgr.Add(clientCA); err != nil {
+		setupLog.Error(err, "Failed to set up the client CA")
+		os.Exit(1)
+	}
 	access := controller.ServerAccess{
+		ClientCA:          clientCA,
 		Client:            mgr.GetClient(),
 		Engines:           engines,
 		OperatorNamespace: operatorNamespace,

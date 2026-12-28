@@ -171,6 +171,14 @@ spec:
                 x-kubernetes-validations:
                 - message: authMethods must not contain duplicates
                   rule: self.all(m, self.exists_one(n, n == m))
+              confirmedClientCA:
+                description: |-
+                  confirmedClientCA is the SHA-256 fingerprint of the operator's client CA that this server is
+                  known to trust. It is only needed while that CA is rotated: users of this server get
+                  certificates from the new CA once its fingerprint, shown in the status, is set here.
+                maxLength: 95
+                pattern: ^([0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}$
+                type: string
               endpoints:
                 description: endpoints of the server.
                 items:
@@ -283,6 +291,10 @@ spec:
           status:
             description: status defines the observed state of ClusterDatabaseServer
             properties:
+              clientCA:
+                description: clientCA is the fingerprint of the CA that signs the
+                  certificates of this server's users.
+                type: string
               conditions:
                 description: conditions of the server.
                 items:
@@ -343,6 +355,11 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              nextClientCA:
+                description: |-
+                  nextClientCA is the fingerprint of a new CA. Once the server trusts it, copy it to
+                  spec.confirmedClientCA.
+                type: string
               observedGeneration:
                 description: observedGeneration is the generation last handled by
                   the operator.

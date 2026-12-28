@@ -31,6 +31,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/uncycler/external-databases-operator/test/pgserver"
 	"github.com/uncycler/external-databases-operator/test/utils"
 )
 
@@ -288,6 +289,7 @@ var _ = Describe("Manager", Ordered, func() {
 			run("run", "postgres", "-n", "default", "--image=postgres:18-alpine", "--port=5432", "--expose",
 				"--env=POSTGRES_PASSWORD=e2e-password")
 			DeferCleanup(cleanUp, "pod,service", "postgres", "-n", "default")
+			waitForPostgres("default")
 
 			// The credentials exist only where each kind must read them from.
 			for _, server := range []struct{ kind, name, secretNamespace, extra string }{
@@ -412,8 +414,127 @@ spec:
 				return run("get", "events", "-n", "default", "--field-selector=reason=Available")
 			}).Should(ContainSubstring("e2e-namespaced"))
 		})
+
+		It("should let a pod log in with a client certificate", func() {
+			run := func(args ...string) string {
+				GinkgoHelper()
+				output, err := utils.Run(exec.Command("kubectl", args...))
+				Expect(err).NotTo(HaveOccurred())
+				return output
+			}
+			apply := func(manifest string) {
+				GinkgoHelper()
+				cmd := exec.Command("kubectl", "apply", "-f", "-")
+				cmd.Stdin = strings.NewReader(manifest)
+				_, err := utils.Run(cmd)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			const ns = "e2e-mtls"
+			run("create", "namespace", ns)
+			DeferCleanup(func() {
+				_, _ = utils.Run(exec.Command("kubectl", "delete", "namespace", ns, "--ignore-not-found", "--wait=false"))
+			})
+
+			By("running a PostgreSQL server that trusts the CA published by the operator")
+			clientCA := run("get", "configmap", "external-databases-operator-client-ca", "-n", namespace,
+				"-o", `jsonpath={.data.ca\.crt}`)
+			serverCA, err := pgserver.NewCA()
+			Expect(err).NotTo(HaveOccurred())
+			cert, key, err := serverCA.Issue("postgres." + ns + ".svc")
+			Expect(err).NotTo(HaveOccurred())
+			run("create", "secret", "generic", "setup", "-n", ns,
+				"--from-literal=ca.crt="+clientCA, "--from-literal=server.crt="+string(cert),
+				"--from-literal=server.key="+string(key), "--from-literal=pg_hba.conf="+`
+local   all all      trust
+hostssl all postgres all scram-sha-256
+hostssl all all      all cert
+`)
+			run("create", "configmap", "server-ca", "-n", ns, "--from-literal=ca.crt="+string(serverCA.PEM))
+			run("create", "secret", "generic", "admin", "-n", ns, "--from-literal=password=e2e-password")
+			start, err := json.Marshal([]string{"sh", "-ec", pgserver.Entrypoint})
+			Expect(err).NotTo(HaveOccurred())
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: postgres, namespace: ` + ns + `, labels: {app: postgres}}
+spec:
+  containers:
+    - name: postgres
+      image: postgres:18-alpine
+      command: ` + string(start) + `
+      env: [{name: POSTGRES_PASSWORD, value: e2e-password}]
+      volumeMounts: [{name: setup, mountPath: /setup}]
+  volumes: [{name: setup, secret: {secretName: setup}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: ` + ns + `}
+spec: {selector: {app: postgres}, ports: [{port: 5432}]}
+`)
+			waitForPostgres(ns)
+			apply(`
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseServer
+metadata: {name: postgres, namespace: ` + ns + `}
+spec:
+  engine: PostgreSQL
+  endpoints: [{host: postgres.` + ns + `.svc}]
+  tls: {caRef: {kind: ConfigMap, name: server-ca}}
+  admin: {username: postgres, authMethod: Password, secretRef: {name: admin}}
+  authMethods: [MTLS]
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: Database
+metadata: {name: shop, namespace: ` + ns + `}
+spec: {serverRef: {name: postgres}}
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseUser
+metadata: {name: app, namespace: ` + ns + `}
+spec:
+  serverRef: {name: postgres}
+  grants: [{databaseRef: {name: shop}, access: ReadWrite}]
+`)
+			run("wait", "databaseuser/app", "-n", ns, "--for=condition=Ready", "--timeout=4m")
+
+			By("logging in from a pod that does not run as root")
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: ` + ns + `}
+spec:
+  restartPolicy: Never
+  securityContext: {runAsUser: 1000, runAsNonRoot: true, fsGroup: 1000}
+  containers:
+    - name: client
+      image: postgres:18-alpine
+      command: [sh, -c, 'psql "$(cat /credentials/uri)" -Atc "SELECT session_user"']
+      env:
+        - {name: PGSSLCERT, value: /credentials/tls.crt}
+        - {name: PGSSLKEY, value: /credentials/tls.key}
+        - {name: PGSSLROOTCERT, value: /credentials/ca.crt}
+      volumeMounts: [{name: credentials, mountPath: /credentials, readOnly: true}]
+  volumes: [{name: credentials, secret: {secretName: app, defaultMode: 0440}}]
+`)
+			run("wait", "pod/client", "-n", ns, "--for=jsonpath={.status.phase}=Succeeded", "--timeout=2m")
+			Expect(run("logs", "client", "-n", ns)).To(ContainSubstring(ns + "-app"))
+			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
+			run("delete", "database.external-databases.mautadine.com", "shop", "-n", ns, "--timeout=1m")
+			run("delete", "databaseserver", "postgres", "-n", ns, "--timeout=1m")
+		})
 	})
 })
+
+// waitForPostgres waits for the server in the pod "postgres". The operator would otherwise find it
+// unreachable, and only try again a minute later. The temporary server that initialises the data does
+// not listen on TCP.
+func waitForPostgres(ns string) {
+	GinkgoHelper()
+	Eventually(func() error {
+		_, err := utils.Run(exec.Command("kubectl", "exec", "postgres", "-n", ns, "--", "pg_isready", "-h", "127.0.0.1"))
+		return err
+	}).Should(Succeed())
+}
 
 // serviceAccountToken returns a token for the specified service account in the given namespace.
 // It uses the Kubernetes TokenRequest API to generate a token by directly sending a request

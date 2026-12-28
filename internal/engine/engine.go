@@ -172,7 +172,8 @@ type Engine interface {
 	// new user cannot log in before it gets credentials.
 	EnsureUser(ctx context.Context, cfg Config, user User) (UserState, error)
 
-	// SetPassword changes the password of a user that EnsureUser accepted.
+	// SetPassword changes the password of a user that EnsureUser accepted. An empty password removes
+	// it, for users that only log in with a certificate.
 	SetPassword(ctx context.Context, cfg Config, username, password string) error
 
 	// CheckLogin logs in with the credentials in cfg, which are those of a user.

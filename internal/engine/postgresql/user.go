@@ -323,16 +323,20 @@ func databasesWithRole(ctx context.Context, q interface {
 
 // SetPassword implements engine.Engine. The server only sees a hash, because it may log statements.
 func (Engine) SetPassword(ctx context.Context, cfg engine.Config, username, password string) error {
-	verifier, err := scramVerifier(password)
-	if err != nil {
-		return err
+	sql, args := `ALTER ROLE %I PASSWORD NULL`, []string{username}
+	if password != "" {
+		verifier, err := scramVerifier(password)
+		if err != nil {
+			return err
+		}
+		sql, args = `ALTER ROLE %I PASSWORD %L`, []string{username, verifier}
 	}
 	conn, err := connect(ctx, cfg, cfg.MaintenanceDatabase)
 	if err != nil {
 		return err
 	}
 	defer closeConn(ctx, conn)
-	if err := execf(ctx, conn, `ALTER ROLE %I PASSWORD %L`, username, verifier); err != nil {
+	if err := execf(ctx, conn, sql, args...); err != nil {
 		return fmt.Errorf("setting password: %w", err)
 	}
 	return nil

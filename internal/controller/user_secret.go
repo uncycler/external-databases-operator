@@ -18,6 +18,7 @@ package controller
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -62,8 +63,13 @@ type credentials struct {
 	server   *externaldatabasesv1alpha1.DatabaseServerSpec
 	ca       []byte
 	username string
-	password string
+	password string // empty when the user has a certificate
+	cert     []byte
+	key      []byte
 	database string // empty when the user has no database
+	// maintenance is the database in the URI of a user without one. Clients would otherwise try a
+	// database named after the user.
+	maintenance string
 }
 
 // data returns the content of the Secret. The templates see the standard keys.
@@ -74,11 +80,17 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 		port = *endpoint.Port
 	}
 	values := map[string]string{
-		"type":            "postgresql",
-		"host":            endpoint.Host,
-		"port":            strconv.Itoa(int(port)),
-		"username":        c.username,
-		secretKeyPassword: c.password,
+		"type":     "postgresql",
+		"host":     endpoint.Host,
+		"port":     strconv.Itoa(int(port)),
+		"username": c.username,
+	}
+	userInfo := url.User(c.username)
+	if c.password != "" {
+		values[secretKeyPassword] = c.password
+		userInfo = url.UserPassword(c.username, c.password)
+	} else {
+		values[corev1.TLSCertKey], values[corev1.TLSPrivateKeyKey] = string(c.cert), string(c.key)
 	}
 	sslMode := "verify-full"
 	if c.server.TLS != nil {
@@ -91,17 +103,17 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 	}
 	uri := url.URL{
 		Scheme:   "postgresql",
-		User:     url.UserPassword(c.username, c.password),
+		User:     userInfo,
 		Host:     net.JoinHostPort(endpoint.Host, values["port"]),
 		RawQuery: "sslmode=" + sslMode,
 	}
 	if c.database != "" {
 		values["database"] = c.database
-		uri.Path = "/" + c.database
 	}
+	uri.Path = "/" + cmp.Or(c.database, c.maintenance)
 	values["uri"] = uri.String()
 	if c.ca != nil {
-		values["ca.crt"] = string(c.ca)
+		values[keyCACert] = string(c.ca)
 	}
 
 	data := make(map[string][]byte, len(values)+len(templates))
@@ -182,7 +194,7 @@ func passwordChange(
 // writeSecret creates or updates the Secret, and does nothing when it is up to date.
 func (r *userManager) writeSecret(
 	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, existing *corev1.Secret,
-	data map[string][]byte, passwordChangedAt time.Time,
+	data map[string][]byte, passwordChangedAt *time.Time,
 ) error {
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: user.Namespace, Name: secretName(user)}}
 	if existing != nil {
@@ -195,8 +207,12 @@ func (r *userManager) writeSecret(
 		secret.Annotations = map[string]string{}
 	}
 	secret.Labels[labelManagedBy] = managedBy
-	secret.Annotations[annotationPasswordChangedAt] = passwordChangedAt.UTC().Format(time.RFC3339)
-	secret.Annotations[annotationRotateRequest] = user.Annotations[externaldatabasesv1alpha1.RotatePasswordAnnotation]
+	delete(secret.Annotations, annotationPasswordChangedAt)
+	delete(secret.Annotations, annotationRotateRequest)
+	if passwordChangedAt != nil {
+		secret.Annotations[annotationPasswordChangedAt] = passwordChangedAt.UTC().Format(time.RFC3339)
+		secret.Annotations[annotationRotateRequest] = user.Annotations[externaldatabasesv1alpha1.RotatePasswordAnnotation]
+	}
 	secret.Data = data
 	if err := controllerutil.SetControllerReference(user, secret, r.Scheme()); err != nil {
 		return fmt.Errorf("owning Secret: %w", err)
@@ -229,15 +245,4 @@ func (r *userManager) forgetSecret(
 		return r.Update(ctx, secret)
 	}
 	return client.IgnoreNotFound(r.Delete(ctx, secret, client.Preconditions{UID: &secret.UID}))
-}
-
-// untilRotation returns how long the password may still be used, or fallback if that is sooner.
-func untilRotation(
-	user *externaldatabasesv1alpha1.DatabaseUser, now time.Time, fallback time.Duration,
-) time.Duration {
-	if user.Spec.PasswordRotation == nil || user.Status.PasswordChangedAt == nil {
-		return fallback
-	}
-	due := user.Status.PasswordChangedAt.Add(user.Spec.PasswordRotation.Interval.Duration)
-	return min(fallback, max(due.Sub(now), time.Second))
 }

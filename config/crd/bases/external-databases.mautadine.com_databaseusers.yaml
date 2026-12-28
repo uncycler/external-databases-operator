@@ -303,7 +303,8 @@ spec:
                       rule: self.all(k, size(k) <= 253 && k.matches('^[-._a-zA-Z0-9]+$'))
                     - message: templates cannot replace standard keys
                       rule: self.all(k, !(k in ['type', 'host', 'port', 'username',
-                        'password', 'database', 'uri', 'ca.crt', 'tls.crt', 'tls.key']))
+                        'password', 'database', 'uri', 'ca.crt', 'tls.crt', 'tls.key',
+                        'tls.pem', 'keystore.p12', 'keystore.password']))
                 type: object
               serverRef:
                 description: serverRef is the server that holds the user.

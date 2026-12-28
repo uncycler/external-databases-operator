@@ -349,6 +349,14 @@ func TestPassword(t *testing.T) {
 		}
 		cfg.Password = "first"
 		check(engine.ErrAuthentication)
+		if err := (Engine{}).SetPassword(t.Context(), f.cfg, user.Name, ""); err != nil {
+			t.Fatal(err)
+		}
+		cfg.Password = "second"
+		check(engine.ErrAuthentication)
+		if err := (Engine{}).SetPassword(t.Context(), f.cfg, user.Name, "second"); err != nil {
+			t.Fatal(err)
+		}
 		// The credentials are right even where the user has no access.
 		f.ensure(database("password_other"))
 		cfg.Password, cfg.MaintenanceDatabase = "second", "password_other"

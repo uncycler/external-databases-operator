@@ -146,6 +146,14 @@ type DatabaseServerSpec struct {
 	// +required
 	AuthMethods []AuthMethod `json:"authMethods"`
 
+	// confirmedClientCA is the SHA-256 fingerprint of the operator's client CA that this server is
+	// known to trust. It is only needed while that CA is rotated: users of this server get
+	// certificates from the new CA once its fingerprint, shown in the status, is set here.
+	// +kubebuilder:validation:MaxLength=95
+	// +kubebuilder:validation:Pattern=`^([0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2}$`
+	// +optional
+	ConfirmedClientCA string `json:"confirmedClientCA,omitempty"`
+
 	// resyncInterval is how often the server is checked for manual changes.
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
@@ -169,6 +177,15 @@ type DatabaseServerStatus struct {
 	// serverVersion reported by the server.
 	// +optional
 	ServerVersion string `json:"serverVersion,omitempty"`
+
+	// clientCA is the fingerprint of the CA that signs the certificates of this server's users.
+	// +optional
+	ClientCA string `json:"clientCA,omitempty"`
+
+	// nextClientCA is the fingerprint of a new CA. Once the server trusts it, copy it to
+	// spec.confirmedClientCA.
+	// +optional
+	NextClientCA string `json:"nextClientCA,omitempty"`
 
 	// conditions of the server.
 	// +listType=map

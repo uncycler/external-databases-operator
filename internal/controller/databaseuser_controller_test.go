@@ -325,14 +325,6 @@ var _ = Describe("DatabaseUser controller", func() {
 		}, reasonInvalidConfiguration, "nope"),
 	)
 
-	It("does not replace MTLS by a password", func() {
-		server.Spec.AuthMethods = []externaldatabasesv1alpha1.AuthMethod{"MTLS", "Password"}
-		Expect(k8sClient.Update(ctx, server)).To(Succeed())
-		user := create()
-		Expect(reconcileUser(user)).To(Equal(reasonNotSupported))
-		Expect(roleExists(namespace + "-app")).To(BeFalse())
-	})
-
 	It("refuses a database on another server", func() {
 		other := &externaldatabasesv1alpha1.DatabaseServer{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "other"}, Spec: validServerSpec(),
