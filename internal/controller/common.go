@@ -18,12 +18,14 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
@@ -41,6 +43,7 @@ const (
 	reasonAvailable              = "Available"
 	reasonConnected              = "Connected"
 	reasonAuthenticated          = "Authenticated"
+	reasonAccessDenied           = "AccessDenied"
 	reasonEngineDisabled         = "EngineDisabled"
 	reasonInvalidConfiguration   = "InvalidConfiguration"
 	reasonConnectionFailed       = "ConnectionFailed"
@@ -96,6 +99,18 @@ func problemf(reason, format string, args ...any) error {
 }
 
 func (p *problem) Unwrap() error { return p.error }
+
+// asProblem finds the problem in an error. Kubernetes refusing access is one too: the operator may
+// be installed with access to the Secrets of some namespaces only.
+func asProblem(err error) (*problem, bool) {
+	if found, ok := errors.AsType[*problem](err); ok {
+		return found, true
+	}
+	if apierrors.IsForbidden(err) {
+		return &problem{reason: reasonAccessDenied, error: fmt.Errorf("the operator lacks a permission: %w", err)}, true
+	}
+	return nil, false
+}
 
 // changed ignores updates that only touch the status, which would trigger another login each time.
 // Annotations matter because of ForceDeleteAnnotation.

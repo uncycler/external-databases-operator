@@ -16,6 +16,13 @@ servers it does not run, and delivers credentials that pods can mount directly.
 The full design, including what is out of scope and the delivery order, is in
 [docs/design.md](docs/design.md).
 
+## Documentation
+
+- [Installation](docs/installation.md)
+- [PostgreSQL](docs/engines/postgresql.md)
+- [Design](docs/design.md)
+- [Releasing](docs/releasing.md)
+
 ## Development
 
 You need Go (the version in [go.mod](go.mod) or later), Docker and make.

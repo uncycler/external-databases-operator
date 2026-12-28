@@ -93,7 +93,7 @@ func (r *databaseManager) reconcile(ctx context.Context, db databaseResource) (c
 		serverSpec = server.spec
 	}
 	if err != nil {
-		problem, ok := errors.AsType[*problem](err)
+		problem, ok := asProblem(err)
 		if !ok {
 			return ctrl.Result{}, err
 		}
@@ -173,7 +173,7 @@ func (r *databaseManager) finalize(ctx context.Context, db databaseResource) (ct
 
 	dropped, err := r.drop(ctx, db)
 	if err != nil {
-		problem, ok := errors.AsType[*problem](err)
+		problem, ok := asProblem(err)
 		if !ok {
 			return ctrl.Result{}, err
 		}

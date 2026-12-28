@@ -1,0 +1,81 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: manager-role
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - delete
+  - get
+  - update
+- apiGroups:
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - external-databases.mautadine.com
+  resources:
+  - clusterdatabases
+  - clusterdatabaseservers
+  - databases
+  - databaseservers
+  - databaseusers
+  verbs:
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
+  - external-databases.mautadine.com
+  resources:
+  - clusterdatabases/status
+  - clusterdatabaseservers/status
+  - databases/status
+  - databaseservers/status
+  - databaseusers/status
+  verbs:
+  - get
+  - patch
+  - update
+- apiGroups:
+  - external-databases.mautadine.com
+  resources:
+  - databaseusers/finalizers
+  verbs:
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: manager-role
+  namespace: system
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - create
+  - update

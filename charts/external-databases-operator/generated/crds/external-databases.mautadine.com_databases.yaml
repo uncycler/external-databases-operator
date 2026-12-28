@@ -1,0 +1,289 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: databases.external-databases.mautadine.com
+spec:
+  group: external-databases.mautadine.com
+  names:
+    kind: Database
+    listKind: DatabaseList
+    plural: databases
+    singular: database
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.serverRef.name
+      name: Server
+      type: string
+    - jsonPath: .status.databaseName
+      name: Database
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Database is a logical database usable from its own namespace.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec defines the desired state of Database
+            properties:
+              adoptionPolicy:
+                default: Refuse
+                description: adoptionPolicy decides what happens when the database
+                  already exists.
+                enum:
+                - Refuse
+                - Adopt
+                type: string
+              deletionPolicy:
+                default: Retain
+                description: deletionPolicy decides whether the database and its data
+                  are dropped with the resource.
+                enum:
+                - Retain
+                - Delete
+                type: string
+              name:
+                description: name of the database on the server. Defaults to the name
+                  of the resource.
+                maxLength: 63
+                minLength: 1
+                pattern: ^[A-Za-z0-9_][A-Za-z0-9_-]*$
+                type: string
+              postgresql:
+                description: postgresql holds settings that only apply to PostgreSQL.
+                properties:
+                  collate:
+                    description: collate is the collation order (LC_COLLATE).
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  ctype:
+                    description: ctype is the character classification (LC_CTYPE).
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  encoding:
+                    description: encoding of the database, such as UTF8.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  extensions:
+                    description: extensions to install. Removing one from the list
+                      does not uninstall it.
+                    items:
+                      description: PostgreSQLExtension is an extension installed in
+                        a database.
+                      properties:
+                        name:
+                          description: name of the extension.
+                          maxLength: 63
+                          minLength: 1
+                          type: string
+                        schema:
+                          description: schema to install the extension in.
+                          maxLength: 63
+                          minLength: 1
+                          type: string
+                        version:
+                          description: version to install. Defaults to the server's
+                            default version.
+                          maxLength: 63
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  ownerRole:
+                    description: |-
+                      ownerRole is the role without login that owns the database and the objects of removed users.
+                      Defaults to <database>_owner, shortened with a hash when it is too long.
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[A-Za-z0-9_][A-Za-z0-9_-]*$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: ownerRole is reserved by PostgreSQL
+                      rule: '!self.startsWith(''pg_'') && !(self in [''public'', ''none''])'
+                  schemas:
+                    description: schemas to create. Removing one from the list does
+                      not drop it.
+                    items:
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                    x-kubernetes-validations:
+                    - message: schema names starting with pg_ are reserved by PostgreSQL
+                      rule: self.all(s, !s.startsWith('pg_'))
+                type: object
+              serverRef:
+                description: serverRef is the server that holds the database.
+                properties:
+                  kind:
+                    default: DatabaseServer
+                    description: kind of the server.
+                    enum:
+                    - DatabaseServer
+                    - ClusterDatabaseServer
+                    type: string
+                  name:
+                    description: name of the server.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: serverRef is immutable
+                  rule: self == oldSelf
+            required:
+            - serverRef
+            type: object
+            x-kubernetes-validations:
+            - message: name is immutable
+              rule: has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name
+                == oldSelf.name)
+            - message: encoding is immutable
+              rule: '(has(self.postgresql) && has(self.postgresql.encoding) ? self.postgresql.encoding
+                : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.encoding)
+                ? oldSelf.postgresql.encoding : "")'
+            - message: collate is immutable
+              rule: '(has(self.postgresql) && has(self.postgresql.collate) ? self.postgresql.collate
+                : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.collate)
+                ? oldSelf.postgresql.collate : "")'
+            - message: ctype is immutable
+              rule: '(has(self.postgresql) && has(self.postgresql.ctype) ? self.postgresql.ctype
+                : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.ctype)
+                ? oldSelf.postgresql.ctype : "")'
+            - message: ownerRole is immutable
+              rule: '(has(self.postgresql) && has(self.postgresql.ownerRole) ? self.postgresql.ownerRole
+                : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.ownerRole)
+                ? oldSelf.postgresql.ownerRole : "")'
+          status:
+            description: status defines the observed state of Database
+            properties:
+              conditions:
+                description: conditions of the database.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              databaseName:
+                description: databaseName is the name of the database on the server.
+                type: string
+              observedGeneration:
+                description: observedGeneration is the generation last handled by
+                  the operator.
+                format: int64
+                type: integer
+              ownerRole:
+                description: ownerRole is the role that owns the database, on engines
+                  that have one.
+                type: string
+              ownership:
+                description: ownership records whether the operator created or adopted
+                  the database.
+                enum:
+                - Created
+                - Adopted
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: system databases cannot be managed
+          rule: '!((has(self.spec.name) ? self.spec.name : self.metadata.name) in
+            [''postgres'', ''template0'', ''template1''])'
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -75,7 +75,7 @@ func (r *userManager) reconcile(
 		renewAt, err = r.ensure(ctx, user, server)
 	}
 	if err != nil {
-		problem, ok := errors.AsType[*problem](err)
+		problem, ok := asProblem(err)
 		if !ok {
 			return ctrl.Result{}, err
 		}
@@ -326,7 +326,7 @@ func (r *userManager) replaceSecret(
 
 // userProblem also reports a problem in the condition it is about.
 func userProblem(user *externaldatabasesv1alpha1.DatabaseUser, conditionType string, err error) error {
-	if problem, ok := errors.AsType[*problem](err); ok {
+	if problem, ok := asProblem(err); ok {
 		setUserCondition(user, conditionType, problem.reason, problem.Error(), false)
 	}
 	return err
@@ -479,7 +479,7 @@ func (r *userManager) finalize(
 	}
 
 	if err := r.drop(ctx, user); err != nil {
-		problem, ok := errors.AsType[*problem](err)
+		problem, ok := asProblem(err)
 		if !ok {
 			return ctrl.Result{}, err
 		}

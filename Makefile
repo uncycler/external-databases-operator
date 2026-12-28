@@ -21,6 +21,9 @@ CONTAINER_TOOL ?= docker
 SHELL = /usr/bin/env bash -o pipefail
 .SHELLFLAGS = -ec
 
+# The Helm chart. Its generated files are copies of those in config/.
+CHART = charts/external-databases-operator
+
 .PHONY: all
 all: build
 
@@ -46,6 +49,9 @@ help: ## Display this help.
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
+	rm -rf $(CHART)/generated && mkdir -p $(CHART)/generated/crds
+	cp config/crd/bases/*.yaml $(CHART)/generated/crds/
+	cp config/rbac/role.yaml $(CHART)/generated/
 
 .PHONY: generate
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
@@ -106,6 +112,11 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 lint-config: golangci-lint ## Verify golangci-lint linter configuration
 	"$(GOLANGCI_LINT)" config verify
 
+.PHONY: helm-lint
+helm-lint: manifests ## Check the Helm chart.
+	"$(HELM)" lint --strict $(CHART)
+	"$(HELM)" lint --strict $(CHART) --set secretAccess.clusterWide=false,secretAccess.namespaces={a},metrics.serviceMonitor.enabled=true
+
 ##@ Build
 
 .PHONY: build
@@ -135,22 +146,22 @@ docker-push: ## Push docker image with the manager.
 # - have enabled BuildKit. More info: https://docs.docker.com/develop/develop-images/build_enhancements/
 # - be able to push the image to your registry (i.e. if you do not set a valid value via IMG=<myregistry/image:<tag>> then the export will fail)
 # To adequately provide solutions that are compatible with multiple platforms, you should consider using this option.
-PLATFORMS ?= linux/arm64,linux/amd64,linux/s390x,linux/ppc64le
+PLATFORMS ?= linux/arm64,linux/amd64
 .PHONY: docker-buildx
 docker-buildx: ## Build and push docker image for the manager for cross-platform support
-	# copy existing Dockerfile and insert --platform=${BUILDPLATFORM} into Dockerfile.cross, and preserve the original Dockerfile
-	sed -e '1 s/\(^FROM\)/FROM --platform=\$$\{BUILDPLATFORM\}/; t' -e ' 1,// s//FROM --platform=\$$\{BUILDPLATFORM\}/' Dockerfile > Dockerfile.cross
 	- $(CONTAINER_TOOL) buildx create --name external-databases-operator-builder
-	$(CONTAINER_TOOL) buildx use external-databases-operator-builder
-	- $(CONTAINER_TOOL) buildx build --push --platform=$(PLATFORMS) $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) --tag ${IMG} -f Dockerfile.cross .
+	$(CONTAINER_TOOL) buildx build --builder external-databases-operator-builder --push --platform=$(PLATFORMS) $(if $(BASE_IMAGE),--build-arg BASE_IMAGE=$(BASE_IMAGE)) --tag ${IMG} .
 	- $(CONTAINER_TOOL) buildx rm external-databases-operator-builder
-	rm Dockerfile.cross
 
+# VERSION of a release, without the leading v.
+VERSION ?= 0.0.0
 .PHONY: build-installer
-build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.
+build-installer: manifests ## Render the Helm chart to plain manifests, in dist/install.yaml.
 	mkdir -p dist
-	cd config/manager && "$(KUSTOMIZE)" edit set image controller=${IMG}
-	"$(KUSTOMIZE)" build config/default > dist/install.yaml
+	printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: external-databases-operator-system\n' > dist/install.yaml
+	"$(HELM)" package $(CHART) --version $(VERSION) --app-version $(VERSION) --destination dist
+	"$(HELM)" template external-databases-operator dist/external-databases-operator-$(VERSION).tgz \
+		--namespace external-databases-operator-system --set crds.keep=false >> dist/install.yaml
 
 ##@ Deployment
 
@@ -187,6 +198,7 @@ $(LOCALBIN):
 ## Tool Binaries
 KUBECTL ?= kubectl
 KIND ?= kind
+HELM ?= helm
 KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest

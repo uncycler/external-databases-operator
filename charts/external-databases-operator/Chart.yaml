@@ -1,0 +1,12 @@
+apiVersion: v2
+name: external-databases-operator
+description: Manages databases, users and permissions on external database servers
+type: application
+# Both versions are set by the release workflow.
+version: 0.0.0
+appVersion: "0.0.0"
+kubeVersion: ">=1.30.0-0"
+home: https://github.com/uncycler/external-databases-operator
+sources:
+  - https://github.com/uncycler/external-databases-operator
+keywords: [database, postgresql, operator, mtls]

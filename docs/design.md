@@ -177,7 +177,8 @@ One Secret is created beside each `DatabaseUser` and mounted as a normal volume.
 | `tls.pem` | mTLS with the format `CombinedPEM`, for MongoDB clients |
 | `keystore.p12`, `keystore.password` | mTLS with the format `PKCS12`, for Java |
 
-Custom Go templates can add more keys.
+Custom Go templates can add more keys. Labels and annotations of the Secret are
+configurable too.
 
 ### Password rotation
 
@@ -223,7 +224,8 @@ connections may fail until the pod reads the updated Secret.
 - The metrics `external_databases_user_certificate_expiry_timestamp_seconds` and
   `external_databases_client_ca_expiry_timestamp_seconds`, to alert on
 - Credentials never appear in logs, events or status
-- Helm chart and plain manifests, with signed multi-arch images
+- Helm chart and plain manifests, with signed multi-arch images. The chart is
+  released with the app, with the same version, in the same Docker Hub repository
 - Two replicas with leader election
 - Secret access is cluster-wide by default, and the chart can limit it to listed
   namespaces

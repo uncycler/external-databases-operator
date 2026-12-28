@@ -1,0 +1,55 @@
+image:
+  repository: docker.io/uncycler/external-databases-operator
+  # Defaults to v followed by the version of the chart.
+  tag: ""
+  # For example sha256:..., used instead of the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# One replica works at a time. The other one takes over when it stops.
+replicas: 2
+
+# Database engines to enable.
+engines: [PostgreSQL]
+
+# Where the operator may read and write Secrets, and read ConfigMaps. Its own namespace is always
+# included. With clusterWide: false, list every namespace that holds a DatabaseServer or DatabaseUser.
+secretAccess:
+  clusterWide: true
+  namespaces: []
+
+crds:
+  install: true
+  # Keep the CRDs, and with them every resource, when the chart is uninstalled.
+  keep: true
+
+serviceAccount:
+  annotations: {}
+
+metrics:
+  # Served over HTTPS on port 8443, to clients allowed to get /metrics.
+  enabled: true
+  # Needs the Prometheus operator.
+  serviceMonitor:
+    enabled: false
+    labels: {}
+
+podDisruptionBudget:
+  enabled: true
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+extraArgs: []
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+# Defaults to spreading the replicas over nodes when possible.
+affinity: {}
+priorityClassName: ""

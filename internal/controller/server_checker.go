@@ -119,7 +119,7 @@ func (r *serverChecker) check(
 	)
 
 	eng, cfg, err := r.connection(ctx, spec, refNamespace)
-	if problem, ok := errors.AsType[*problem](err); ok {
+	if problem, ok := asProblem(err); ok {
 		set(connected, metav1.ConditionUnknown, reasonNotChecked, "The configuration must be fixed first")
 		set(authenticated, metav1.ConditionUnknown, reasonNotChecked, "The configuration must be fixed first")
 		set(ready, metav1.ConditionFalse, problem.reason, problem.Error())
@@ -154,7 +154,7 @@ func (r *serverChecker) check(
 		return nil
 	}
 	if err := r.reportClientCA(ctx, spec, status); err != nil {
-		problem, ok := errors.AsType[*problem](err)
+		problem, ok := asProblem(err)
 		if !ok {
 			return err
 		}

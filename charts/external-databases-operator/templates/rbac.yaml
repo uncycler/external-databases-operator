@@ -1,0 +1,120 @@
+{{- /*
+The rules come from the markers in the code, copied by "make manifests". Those about Secrets and
+ConfigMaps get a role of their own, which can be granted in chosen namespaces only.
+*/ -}}
+{{- $name := include "operator.fullname" . }}
+{{- $labels := include "operator.labels" . }}
+{{- $subjects := include "operator.subjects" . }}
+{{- $general := list }}
+{{- $secrets := list }}
+{{- $own := list }}
+{{- range splitList "\n---\n" (.Files.Get "generated/role.yaml") }}
+{{- $role := fromYaml . }}
+{{- range $role.rules }}
+{{- if eq $role.kind "Role" }}
+{{- $own = append $own . }}
+{{- else if or (has "secrets" .resources) (has "configmaps" .resources) }}
+{{- $secrets = append $secrets . }}
+{{- else }}
+{{- $general = append $general . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not (and $general $secrets $own) }}
+{{- fail "generated/role.yaml is missing or has another layout than expected" }}
+{{- end }}
+{{- if and .Values.secretAccess.clusterWide .Values.secretAccess.namespaces }}
+{{- fail "secretAccess.namespaces has no effect unless secretAccess.clusterWide is false" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+  {{- with .Values.serviceAccount.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+  {{- toYaml $general | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels: {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects: {{- $subjects | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-secrets
+  labels: {{- $labels | nindent 4 }}
+rules:
+  {{- toYaml $secrets | nindent 2 }}
+{{- if .Values.secretAccess.clusterWide }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-secrets
+  labels: {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-secrets
+subjects: {{- $subjects | nindent 2 }}
+{{- else }}
+{{- range append .Values.secretAccess.namespaces .Release.Namespace | uniq }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-secrets
+  namespace: {{ . }}
+  labels: {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-secrets
+subjects: {{- $subjects | nindent 2 }}
+{{- end }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+rules:
+  {{- toYaml $own | nindent 2 }}
+  # Leader election
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects: {{- $subjects | nindent 2 }}

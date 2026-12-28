@@ -1,0 +1,13 @@
+{{ .Chart.Name }} {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
+
+Databases that accept client certificates must trust this CA:
+
+  kubectl get configmap -n {{ .Release.Namespace }} external-databases-operator-client-ca -o jsonpath='{.data.ca\.crt}'
+
+Back up the Secret with the same name. If it is lost, every server needs a new CA.
+{{- if not .Values.secretAccess.clusterWide }}
+
+The operator can only use Secrets in: {{ append .Values.secretAccess.namespaces .Release.Namespace | uniq | join ", " }}
+{{- end }}
+
+Getting started: {{ .Chart.Home }}/blob/main/docs/engines/postgresql.md

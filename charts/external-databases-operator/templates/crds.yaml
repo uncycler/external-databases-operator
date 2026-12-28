@@ -1,0 +1,11 @@
+{{- /* The CRDs are copied by "make manifests". They are templates so that upgrades update them. */ -}}
+{{- if .Values.crds.install }}
+{{- range $path, $_ := .Files.Glob "generated/crds/*.yaml" }}
+{{- $crd := $.Files.Get $path | fromYaml }}
+{{- if $.Values.crds.keep }}
+{{- $_ := set $crd.metadata.annotations "helm.sh/resource-policy" "keep" }}
+{{- end }}
+---
+{{ toYaml $crd }}
+{{- end }}
+{{- end }}
