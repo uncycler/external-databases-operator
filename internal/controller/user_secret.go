@@ -56,8 +56,23 @@ const (
 	annotationAppliedLabels      = "external-databases.mautadine.com/applied-labels"
 	annotationAppliedAnnotations = "external-databases.mautadine.com/applied-annotations"
 
-	defaultPostgreSQLPort = 5432
+	// passwordOverlap is how long the previous password still works after a rotation, on servers that
+	// can accept two. Pods need a minute or two to get the new Secret.
+	passwordOverlap = time.Hour
 )
+
+const mysqlScheme = "mysql"
+
+// clientSettings is what clients need to know about each engine.
+var clientSettings = map[externaldatabasesv1alpha1.Engine]struct {
+	// name is the type in the Secret.
+	name, scheme string
+	port         int32
+}{
+	externaldatabasesv1alpha1.EnginePostgreSQL: {"postgresql", "postgresql", 5432},
+	externaldatabasesv1alpha1.EngineMySQL:      {mysqlScheme, mysqlScheme, 3306},
+	externaldatabasesv1alpha1.EngineMariaDB:    {"mariadb", mysqlScheme, 3306},
+}
 
 // generatedPassword matches what newPassword returns. Anything else in the Secret was put there by
 // someone, and is replaced.
@@ -83,12 +98,13 @@ type credentials struct {
 // data returns the content of the Secret. The templates see the standard keys.
 func (c credentials) data(templates map[string]string) (map[string][]byte, error) {
 	endpoint := c.server.Endpoints[0]
-	port := int32(defaultPostgreSQLPort)
+	settings := clientSettings[c.server.Engine]
+	port := settings.port
 	if endpoint.Port != nil {
 		port = *endpoint.Port
 	}
 	values := map[string]string{
-		"type":     "postgresql",
+		"type":     settings.name,
 		"host":     endpoint.Host,
 		"port":     strconv.Itoa(int(port)),
 		"username": c.username,
@@ -110,10 +126,13 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 		}
 	}
 	uri := url.URL{
-		Scheme:   "postgresql",
-		User:     userInfo,
-		Host:     net.JoinHostPort(endpoint.Host, values["port"]),
-		RawQuery: "sslmode=" + sslMode,
+		Scheme: settings.scheme,
+		User:   userInfo,
+		Host:   net.JoinHostPort(endpoint.Host, values["port"]),
+	}
+	// MySQL clients have no common name for this setting, and some refuse those they do not know.
+	if c.server.Engine == externaldatabasesv1alpha1.EnginePostgreSQL {
+		uri.RawQuery = "sslmode=" + sslMode
 	}
 	if c.database != "" {
 		values["database"] = c.database
@@ -172,12 +191,13 @@ func (r *userManager) getSecret(
 	return secret, nil
 }
 
-// passwordChange decides which password to use. The time is that of its last change.
+// passwordChange decides which password to use. The time is that of its last change. rotated is set
+// when there is nothing wrong with the previous password.
 func passwordChange(
 	user *externaldatabasesv1alpha1.DatabaseUser, secret *corev1.Secret, username string, now time.Time,
-) (password string, changedAt time.Time, changed bool) {
+) (password string, changedAt time.Time, changed, rotated bool) {
 	if secret == nil {
-		return newPassword(), now, true
+		return newPassword(), now, true, false
 	}
 	password = string(secret.Data[secretKeyPassword])
 	changedAt, err := time.Parse(time.RFC3339, secret.Annotations[annotationPasswordChangedAt])
@@ -191,12 +211,12 @@ func passwordChange(
 	case err != nil,
 		!generatedPassword.MatchString(password),
 		// A new name is the answer to leaked credentials, so nothing old may be reused.
-		string(secret.Data["username"]) != username,
-		request != "" && request != secret.Annotations[annotationRotateRequest],
-		due:
-		return newPassword(), now, true
+		string(secret.Data["username"]) != username:
+		return newPassword(), now, true, false
+	case request != "" && request != secret.Annotations[annotationRotateRequest], due:
+		return newPassword(), now, true, true
 	}
-	return password, changedAt, false
+	return password, changedAt, false, false
 }
 
 // writeSecret creates or updates the Secret, and does nothing when it is up to date.

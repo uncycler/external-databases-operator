@@ -33,7 +33,8 @@ import (
 	"github.com/uncycler/external-databases-operator/internal/naming"
 )
 
-const maxPostgreSQLName = 63
+// maxDatabaseName is the limit of the API, and fits every engine.
+const maxDatabaseName = 63
 
 // databaseManager holds the logic shared by Database and ClusterDatabase.
 type databaseManager struct {
@@ -53,17 +54,22 @@ type databaseResource struct {
 
 // desired translates the resource for the engine. It only depends on immutable fields, on the
 // resource's identity and on the status, so a deletion finds the same database as the creation.
-func (d databaseResource) desired() engine.Database {
+func (d databaseResource) desired(kind externaldatabasesv1alpha1.Engine) engine.Database {
 	name := d.params.Name
 	if name == "" {
-		name = naming.Shorten(d.GetName(), maxPostgreSQLName)
+		name = naming.Shorten(d.GetName(), maxDatabaseName)
 	}
 	db := engine.Database{
 		Name:            name,
-		OwnerRole:       naming.Shorten(name+"_owner", maxPostgreSQLName),
 		ResourceID:      string(d.GetUID()),
 		Adopt:           d.params.AdoptionPolicy == externaldatabasesv1alpha1.AdoptionPolicyAdopt,
 		PreviouslyOwned: d.status.Ownership != "",
+	}
+	if my := d.params.MySQL; my != nil {
+		db.Encoding, db.Collate = my.CharacterSet, my.Collation
+	}
+	if kind == externaldatabasesv1alpha1.EnginePostgreSQL {
+		db.OwnerRole = naming.Shorten(name+"_owner", maxDatabaseName)
 	}
 	if pg := d.params.PostgreSQL; pg != nil {
 		if pg.OwnerRole != "" {
@@ -131,7 +137,7 @@ func (r *databaseManager) reconcile(ctx context.Context, db databaseResource) (c
 func (r *databaseManager) ensure(
 	ctx context.Context, db databaseResource,
 ) (*server, engine.Database, engine.DatabaseState, error) {
-	desired := db.desired()
+	var desired engine.Database
 	fail := func(s *server, err error) (*server, engine.Database, engine.DatabaseState, error) {
 		return s, desired, engine.DatabaseState{}, err
 	}
@@ -140,6 +146,10 @@ func (r *databaseManager) ensure(
 	if err != nil {
 		return fail(server, err)
 	}
+	if err := checkEngineBlocks(server.spec.Engine, db.params.PostgreSQL != nil, db.params.MySQL != nil); err != nil {
+		return fail(server, err)
+	}
+	desired = db.desired(server.spec.Engine)
 	eng, cfg, err := r.connection(ctx, server.spec, server.refNamespace)
 	if err != nil {
 		return fail(server, err)
@@ -207,7 +217,7 @@ func (r *databaseManager) drop(ctx context.Context, db databaseResource) (bool, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
-	dropped, err := eng.DropDatabase(ctx, cfg, db.desired())
+	dropped, err := eng.DropDatabase(ctx, cfg, db.desired(server.spec.Engine))
 	if err != nil {
 		return false, engineProblem(err)
 	}
@@ -219,6 +229,17 @@ func (r *databaseManager) release(ctx context.Context, db databaseResource, even
 		return err
 	}
 	r.Recorder.Eventf(db.Object, nil, eventType, reason, "Delete", "%s", message)
+	return nil
+}
+
+// checkEngineBlocks refuses settings for another engine than that of the server.
+func checkEngineBlocks(kind externaldatabasesv1alpha1.Engine, hasPostgreSQL, hasMySQL bool) error {
+	switch {
+	case hasPostgreSQL && kind != externaldatabasesv1alpha1.EnginePostgreSQL:
+		return problemf(reasonInvalidConfiguration, "the postgresql settings do not apply to a %s server", kind)
+	case hasMySQL && kind == externaldatabasesv1alpha1.EnginePostgreSQL:
+		return problemf(reasonInvalidConfiguration, "the mysql settings do not apply to a %s server", kind)
+	}
 	return nil
 }
 
@@ -235,6 +256,7 @@ func engineProblem(err error) error {
 		{engine.ErrOwnershipLost, reasonOwnershipLost},
 		{engine.ErrMismatch, reasonSettingsMismatch},
 		{engine.ErrNotAllowed, reasonNotAllowed},
+		{engine.ErrUnsupportedServer, reasonUnsupportedServer},
 	} {
 		if errors.Is(err, known.err) {
 			reason = known.reason

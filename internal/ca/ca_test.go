@@ -19,6 +19,8 @@ package ca
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"strings"
 	"testing"
 	"time"
@@ -103,5 +105,24 @@ func TestParse(t *testing.T) {
 	}
 	if len(authority.Fingerprint()) != 64 || strings.ToLower(authority.Fingerprint()) != authority.Fingerprint() {
 		t.Errorf("got fingerprint %q", authority.Fingerprint())
+	}
+}
+
+func TestOpenSSLName(t *testing.T) {
+	raw, err := asn1.Marshal(pkix.Name{
+		Country: []string{"FR"}, Organization: []string{`Exämple's / "Inc"`}, OrganizationalUnit: []string{"a", "b"},
+		CommonName: `next \ C+A`,
+		ExtraNames: []pkix.AttributeTypeAndValue{{Type: asn1.ObjectIdentifier{1, 2, 3}, Value: "x"}},
+	}.ToRDNSequence())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Checked with: openssl x509 -noout -subject -nameopt compat
+	want := `/C=FR/O=Ex\xC3\xA4mple's \/ "Inc"/OU=a+OU=b/CN=next \ C\+A/1.2.3=x`
+	if got, err := OpenSSLName(raw); err != nil || got != want {
+		t.Errorf("got %s, %v, want %s", got, err, want)
+	}
+	if _, err := OpenSSLName([]byte("x")); err == nil {
+		t.Error("an invalid name must be refused")
 	}
 }

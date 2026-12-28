@@ -25,6 +25,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"golang.org/x/sync/errgroup"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -33,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
+	"github.com/uncycler/external-databases-operator/test/mysqlserver"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
 	// +kubebuilder:scaffold:imports
 )
@@ -47,6 +49,8 @@ var (
 	cfg       *rest.Config
 	k8sClient client.Client
 	pg        *pgserver.Server
+	my        *mysqlserver.Server
+	maria     *mysqlserver.Server
 )
 
 func TestControllers(t *testing.T) {
@@ -66,9 +70,12 @@ var _ = BeforeSuite(func() {
 
 	// +kubebuilder:scaffold:scheme
 
-	By("starting PostgreSQL")
-	pg, err = pgserver.Start(ctx, "18")
-	Expect(err).NotTo(HaveOccurred())
+	By("starting the database servers")
+	servers, serversCtx := errgroup.WithContext(ctx)
+	servers.Go(func() (err error) { pg, err = pgserver.Start(serversCtx, "18"); return err })
+	servers.Go(func() (err error) { my, err = mysqlserver.Start(serversCtx, "mysql:8.4"); return err })
+	servers.Go(func() (err error) { maria, err = mysqlserver.Start(serversCtx, "mariadb:11.4"); return err })
+	Expect(servers.Wait()).To(Succeed())
 
 	By("bootstrapping test environment")
 	testEnv = &envtest.Environment{
@@ -96,6 +103,11 @@ var _ = AfterSuite(func() {
 	cancel()
 	if pg != nil {
 		Expect(pg.Stop()).To(Succeed())
+	}
+	for _, server := range []*mysqlserver.Server{my, maria} {
+		if server != nil {
+			Expect(server.Stop()).To(Succeed())
+		}
 	}
 	Expect(testEnv.Stop()).To(Succeed())
 })

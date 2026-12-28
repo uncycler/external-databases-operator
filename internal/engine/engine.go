@@ -21,6 +21,7 @@ package engine
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 )
 
@@ -35,6 +36,9 @@ var (
 	ErrOwnershipLost = errors.New("owned by another resource")
 	// ErrMismatch means an existing object has settings that cannot be changed to the requested ones.
 	ErrMismatch = errors.New("settings differ")
+	// ErrUnsupportedServer means the server is another product or version than the engine can manage, or
+	// lacks something it needs.
+	ErrUnsupportedServer = errors.New("unsupported server")
 	// ErrNotAllowed means the operator refuses to manage the object, whatever the request.
 	ErrNotAllowed = errors.New("refusing to manage")
 )
@@ -57,6 +61,9 @@ type Config struct {
 	Password string
 	// MaintenanceDatabase is the database to connect to, on engines that need one.
 	MaintenanceDatabase string
+	// PasswordPlugin is how a MariaDB server checks the passwords of users. It is empty when no user has
+	// a password.
+	PasswordPlugin string
 }
 
 // ServerInfo describes a server the operator logged in to.
@@ -130,6 +137,23 @@ type PostgreSQLGrant struct {
 	Privileges []string
 }
 
+// MySQLGrant is a native grant on a MySQL or MariaDB database.
+type MySQLGrant struct {
+	Database string
+	// Tables is empty for the whole database.
+	Tables     []string
+	Privileges []string
+}
+
+// Credentials is what a user logs in with: a password or a certificate.
+type Credentials struct {
+	Password string
+	// KeepOldPassword also accepts the previous password until ForgetOldPassword, on servers that can.
+	KeepOldPassword bool
+	// Certificate is set for users that log in with a certificate, and never with a password.
+	Certificate *x509.Certificate
+}
+
 // User is the desired state of a user, without its credentials.
 type User struct {
 	Name string
@@ -143,6 +167,7 @@ type User struct {
 
 	PostgreSQLGrants   []PostgreSQLGrant
 	PostgreSQLMemberOf []string
+	MySQLGrants        []MySQLGrant
 }
 
 // UserState describes a user after EnsureUser.
@@ -172,9 +197,12 @@ type Engine interface {
 	// new user cannot log in before it gets credentials.
 	EnsureUser(ctx context.Context, cfg Config, user User) (UserState, error)
 
-	// SetPassword changes the password of a user that EnsureUser accepted. An empty password removes
-	// it, for users that only log in with a certificate.
-	SetPassword(ctx context.Context, cfg Config, username, password string) error
+	// SetCredentials replaces the credentials of a user that EnsureUser accepted. Doing it again with
+	// the same certificate changes nothing.
+	SetCredentials(ctx context.Context, cfg Config, username string, credentials Credentials) error
+
+	// ForgetOldPassword ends the use of a password that SetCredentials kept.
+	ForgetOldPassword(ctx context.Context, cfg Config, username string) error
 
 	// CheckLogin logs in with the credentials in cfg, which are those of a user.
 	CheckLogin(ctx context.Context, cfg Config) error

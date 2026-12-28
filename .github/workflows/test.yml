@@ -28,6 +28,7 @@ jobs:
       - name: Running Tests
         env:
           TEST_POSTGRES_VERSIONS: "15 16 17 18 19"
+          TEST_MYSQL_IMAGES: "mysql:8.4 mysql:9.7 mariadb:10.11 mariadb:11.4 mariadb:11.8 mariadb:12.3"
         run: |
           go mod tidy
           make test

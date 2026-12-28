@@ -208,15 +208,20 @@ type CA struct {
 	key  *ecdsa.PrivateKey
 }
 
-// NewCA creates a certificate authority.
+// NewCA creates a certificate authority with a name of its own.
 func NewCA() (*CA, error) {
+	return NewNamedCA(pkix.Name{CommonName: "test CA " + rand.Text()[:8]})
+}
+
+// NewNamedCA creates a certificate authority.
+func NewNamedCA(subject pkix.Name) (*CA, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
 	template := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "test CA"},
+		Subject:               subject,
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(24 * time.Hour),
 		IsCA:                  true,

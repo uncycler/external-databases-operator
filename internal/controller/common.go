@@ -44,6 +44,7 @@ const (
 	reasonConnected              = "Connected"
 	reasonAuthenticated          = "Authenticated"
 	reasonAccessDenied           = "AccessDenied"
+	reasonUnsupportedServer      = "UnsupportedServer"
 	reasonEngineDisabled         = "EngineDisabled"
 	reasonInvalidConfiguration   = "InvalidConfiguration"
 	reasonConnectionFailed       = "ConnectionFailed"

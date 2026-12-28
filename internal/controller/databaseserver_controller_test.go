@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
+	"github.com/uncycler/external-databases-operator/internal/engine/mysql"
 	"github.com/uncycler/external-databases-operator/internal/engine/postgresql"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
 )
@@ -38,9 +39,13 @@ import (
 // testAccess returns the access of an operator that runs in operatorNamespace.
 func testAccess(operatorNamespace string) ServerAccess {
 	return ServerAccess{
-		Client:            k8sClient,
-		ClientCA:          &ClientCAStore{Client: k8sClient, Namespace: operatorNamespace, Now: time.Now},
-		Engines:           Engines{externaldatabasesv1alpha1.EnginePostgreSQL: postgresql.Engine{}},
+		Client:   k8sClient,
+		ClientCA: &ClientCAStore{Client: k8sClient, Namespace: operatorNamespace, Now: time.Now},
+		Engines: Engines{
+			externaldatabasesv1alpha1.EnginePostgreSQL: postgresql.Engine{},
+			externaldatabasesv1alpha1.EngineMySQL:      mysql.Engine{},
+			externaldatabasesv1alpha1.EngineMariaDB:    mysql.Engine{MariaDB: true},
+		},
 		OperatorNamespace: operatorNamespace,
 	}
 }

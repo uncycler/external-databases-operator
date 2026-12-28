@@ -321,11 +321,17 @@ func databasesWithRole(ctx context.Context, q interface {
 	return databases, nil
 }
 
-// SetPassword implements engine.Engine. The server only sees a hash, because it may log statements.
-func (Engine) SetPassword(ctx context.Context, cfg engine.Config, username, password string) error {
+// SetCredentials implements engine.Engine. The server only sees a hash, because it may log statements.
+// Certificates are matched in pg_hba.conf, so for them there is only a password to remove.
+func (Engine) SetCredentials(
+	ctx context.Context, cfg engine.Config, username string, credentials engine.Credentials,
+) error {
 	sql, args := `ALTER ROLE %I PASSWORD NULL`, []string{username}
-	if password != "" {
-		verifier, err := scramVerifier(password)
+	if credentials.Certificate == nil {
+		if credentials.Password == "" {
+			return errors.New("the password is empty")
+		}
+		verifier, err := scramVerifier(credentials.Password)
 		if err != nil {
 			return err
 		}
@@ -341,6 +347,9 @@ func (Engine) SetPassword(ctx context.Context, cfg engine.Config, username, pass
 	}
 	return nil
 }
+
+// ForgetOldPassword implements engine.Engine. PostgreSQL never keeps an old password.
+func (Engine) ForgetOldPassword(context.Context, engine.Config, string) error { return nil }
 
 // scramVerifier hashes a password the way PostgreSQL stores it, see RFC 5803. The password must be
 // ASCII, which needs no normalisation.

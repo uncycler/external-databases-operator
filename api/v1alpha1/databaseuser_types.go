@@ -113,6 +113,43 @@ type PostgreSQLUser struct {
 	MemberOf []string `json:"memberOf,omitempty"`
 }
 
+// MySQLPrivilege is a native MySQL privilege.
+// +kubebuilder:validation:Enum=SELECT;INSERT;UPDATE;DELETE;CREATE;DROP;ALTER;INDEX;REFERENCES;TRIGGER;CREATE VIEW;SHOW VIEW;EXECUTE;CREATE ROUTINE;ALTER ROUTINE;EVENT;LOCK TABLES;CREATE TEMPORARY TABLES
+type MySQLPrivilege string
+
+// MySQLGrant gives native privileges on a database, or on some of its tables.
+// +kubebuilder:validation:XValidation:rule="!has(self.tables) || !self.privileges.exists(p, p in ['EXECUTE', 'CREATE ROUTINE', 'ALTER ROUTINE', 'EVENT', 'LOCK TABLES', 'CREATE TEMPORARY TABLES'])",message="a privilege only applies to whole databases"
+type MySQLGrant struct {
+	// databaseRef is the database to grant privileges on. It must be on the user's server.
+	// +required
+	DatabaseRef DatabaseReference `json:"databaseRef"`
+
+	// tables or views to grant privileges on. When unset, the grant covers the whole database.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=128
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=64
+	// +listType=set
+	// +optional
+	Tables []string `json:"tables,omitempty"`
+
+	// privileges to grant.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=18
+	// +listType=set
+	// +required
+	Privileges []MySQLPrivilege `json:"privileges"`
+}
+
+// MySQLUser holds native MySQL and MariaDB permissions.
+type MySQLUser struct {
+	// grants of native privileges, added to the presets in spec.grants.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Grants []MySQLGrant `json:"grants,omitempty"`
+}
+
 // UserCertificate configures client certificates for MTLS.
 type UserCertificate struct {
 	// lifetime of each certificate. It is renewed after two thirds of it.
@@ -190,6 +227,7 @@ type CredentialsSecret struct {
 }
 
 // DatabaseUserSpec defines a user, its permissions and its credentials.
+// +kubebuilder:validation:XValidation:rule="!(has(self.postgresql) && has(self.mysql))",message="only one engine block is allowed"
 type DatabaseUserSpec struct {
 	// serverRef is the server that holds the user.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="serverRef is immutable"
@@ -197,7 +235,8 @@ type DatabaseUserSpec struct {
 	ServerRef ServerReference `json:"serverRef"`
 
 	// username on the server. Defaults to <namespace>-<name>, shortened with a hash when it is too
-	// long. Changing it replaces the user on the server, which invalidates earlier certificates.
+	// long. MySQL allows 32 characters, and the other engines 63. Changing it replaces the user on the
+	// server, which invalidates earlier certificates.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_][A-Za-z0-9_-]*$`
@@ -232,6 +271,10 @@ type DatabaseUserSpec struct {
 	// postgresql holds native PostgreSQL permissions.
 	// +optional
 	PostgreSQL *PostgreSQLUser `json:"postgresql,omitempty"`
+
+	// mysql holds native MySQL and MariaDB permissions.
+	// +optional
+	MySQL *MySQLUser `json:"mysql,omitempty"`
 
 	// secret configures the generated Secret.
 	// +optional

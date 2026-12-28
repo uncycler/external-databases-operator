@@ -108,7 +108,7 @@ func (r *userManager) checkSharedNames(
 	if !allowsMTLS(server.spec) {
 		return nil
 	}
-	name := username(user)
+	name := username(user, server.spec.Engine)
 	usesMTLS := method == externaldatabasesv1alpha1.AuthMethodMTLS
 	if usesMTLS {
 		if err := r.checkAdminNames(ctx, name); err != nil {
@@ -127,14 +127,14 @@ func (r *userManager) checkSharedNames(
 		other := &users.Items[i]
 		sameServer := other.Spec.ServerRef == user.Spec.ServerRef &&
 			(other.Spec.ServerRef.Kind == kindClusterDatabaseServer || other.Namespace == user.Namespace)
-		if other.UID == user.UID || username(other) != name || sameServer || !comesFirst(other, user) {
+		if other.UID == user.UID || sameServer || !comesFirst(other, user, name) {
 			continue
 		}
 		otherServer, err := r.getServer(ctx, other.Spec.ServerRef.Kind, other.Namespace, other.Spec.ServerRef.Name)
 		if err != nil {
 			return err
 		}
-		if otherServer == nil || !allowsMTLS(otherServer.spec) {
+		if otherServer == nil || !allowsMTLS(otherServer.spec) || username(other, otherServer.spec.Engine) != name {
 			continue
 		}
 		// One certificate is enough: it would also open the account that uses a password.
@@ -150,8 +150,8 @@ func (r *userManager) checkSharedNames(
 
 // comesFirst decides which of two users keeps a name. One that exists on its server wins, then the
 // older one, so that exactly one of them is refused.
-func comesFirst(a, b *externaldatabasesv1alpha1.DatabaseUser) bool {
-	aExists, bExists := a.Status.Username == username(a), b.Status.Username == username(b)
+func comesFirst(a, b *externaldatabasesv1alpha1.DatabaseUser, name string) bool {
+	aExists, bExists := a.Status.Username == name, b.Status.Username == name
 	if aExists != bExists {
 		return aExists
 	}

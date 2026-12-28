@@ -161,6 +161,20 @@ var _ = Describe("DatabaseServer", func() {
 		Entry("two PostgreSQL endpoints", func(s *DatabaseServerSpec) {
 			s.Endpoints = []Endpoint{{Host: "a"}, {Host: "b"}}
 		}, "exactly one endpoint"),
+		Entry("MariaDB with its settings", func(s *DatabaseServerSpec) {
+			s.Engine, s.MySQL = EngineMariaDB, &MySQLServer{PasswordPlugin: MariaDBNative}
+		}, ""),
+		Entry("two MySQL endpoints", func(s *DatabaseServerSpec) {
+			s.Engine, s.Endpoints = EngineMySQL, []Endpoint{{Host: "a"}, {Host: "b"}}
+		}, "exactly one endpoint"),
+		Entry("password plugin on MySQL", func(s *DatabaseServerSpec) {
+			s.Engine, s.MySQL = EngineMySQL, &MySQLServer{PasswordPlugin: MariaDBNative}
+		}, "only applies to MariaDB"),
+		Entry("MySQL settings on PostgreSQL", func(s *DatabaseServerSpec) { s.MySQL = &MySQLServer{} },
+			"only apply to MySQL and MariaDB"),
+		Entry("PostgreSQL settings on MySQL", func(s *DatabaseServerSpec) {
+			s.Engine, s.PostgreSQL = EngineMySQL, &PostgreSQLServer{}
+		}, "only apply to PostgreSQL"),
 		Entry("URL as host", func(s *DatabaseServerSpec) { s.Endpoints[0].Host = "postgres://pg" }, "should match"),
 		Entry("no auth method", func(s *DatabaseServerSpec) { s.AuthMethods = []AuthMethod{} }, "at least 1"),
 		Entry("duplicate auth methods", func(s *DatabaseServerSpec) {
@@ -242,6 +256,13 @@ var _ = Describe("Database", func() {
 			d.Spec.Name = shopName
 		}, ""),
 		Entry("quote in name", func(d *Database) { d.Spec.Name = `a"b` }, "should match"),
+		Entry("MySQL settings", func(d *Database) {
+			d.Spec.MySQL = &MySQLDatabase{CharacterSet: "utf8mb4", Collation: "utf8mb4_bin"}
+		}, ""),
+		Entry("quote in a collation", func(d *Database) { d.Spec.MySQL = &MySQLDatabase{Collation: "a'"} }, "should match"),
+		Entry("settings of two engines", func(d *Database) {
+			d.Spec.MySQL, d.Spec.PostgreSQL = &MySQLDatabase{}, &PostgreSQLDatabase{}
+		}, "only one engine block"),
 		Entry("reserved schema", func(d *Database) {
 			d.Spec.PostgreSQL = &PostgreSQLDatabase{Schemas: []string{"pg_app"}}
 		}, "reserved by PostgreSQL"),
@@ -364,5 +385,26 @@ var _ = Describe("DatabaseUser", func() {
 		Entry("invalid template name", func(u *DatabaseUserSpec) {
 			u.Secret = &CredentialsSecret{Templates: map[string]string{"a/b": "x"}}
 		}, "valid Secret keys"),
+		Entry("valid MySQL grants", func(u *DatabaseUserSpec) {
+			ref := DatabaseReference{Name: shopName}
+			u.MySQL = &MySQLUser{Grants: []MySQLGrant{
+				{DatabaseRef: ref, Tables: []string{"orders"}, Privileges: []MySQLPrivilege{"SELECT", "SHOW VIEW"}},
+				{DatabaseRef: ref, Privileges: []MySQLPrivilege{"EXECUTE"}},
+			}}
+		}, ""),
+		Entry("database privilege on a MySQL table", func(u *DatabaseUserSpec) {
+			u.MySQL = &MySQLUser{Grants: []MySQLGrant{{
+				DatabaseRef: DatabaseReference{Name: shopName}, Tables: []string{"orders"},
+				Privileges: []MySQLPrivilege{"SELECT", "EXECUTE"},
+			}}}
+		}, "only applies to whole databases"),
+		Entry("server privilege", func(u *DatabaseUserSpec) {
+			u.MySQL = &MySQLUser{Grants: []MySQLGrant{{
+				DatabaseRef: DatabaseReference{Name: shopName}, Privileges: []MySQLPrivilege{"SUPER"},
+			}}}
+		}, "Unsupported value"),
+		Entry("settings of two engines", func(u *DatabaseUserSpec) {
+			u.MySQL, u.PostgreSQL = &MySQLUser{}, &PostgreSQLUser{}
+		}, "only one engine block"),
 	)
 })

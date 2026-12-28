@@ -208,10 +208,25 @@ spec:
                 description: engine run by the server.
                 enum:
                 - PostgreSQL
+                - MySQL
+                - MariaDB
                 type: string
                 x-kubernetes-validations:
                 - message: engine is immutable
                   rule: self == oldSelf
+              mysql:
+                description: mysql holds settings that only apply to MySQL and MariaDB.
+                properties:
+                  passwordPlugin:
+                    description: |-
+                      passwordPlugin is how a MariaDB server checks the passwords of users. Defaults to ed25519, which
+                      the database admin has to install. mysql_native_password works everywhere, but is weaker. MySQL
+                      always uses caching_sha2_password.
+                    enum:
+                    - ed25519
+                    - mysql_native_password
+                    type: string
+                type: object
               postgresql:
                 description: postgresql holds settings that only apply to PostgreSQL.
                 properties:
@@ -282,8 +297,15 @@ spec:
             - engine
             type: object
             x-kubernetes-validations:
-            - message: PostgreSQL accepts exactly one endpoint
-              rule: self.engine != 'PostgreSQL' || size(self.endpoints) == 1
+            - message: this engine accepts exactly one endpoint
+              rule: size(self.endpoints) == 1
+            - message: postgresql settings only apply to PostgreSQL
+              rule: '!has(self.postgresql) || self.engine == ''PostgreSQL'''
+            - message: mysql settings only apply to MySQL and MariaDB
+              rule: '!has(self.mysql) || self.engine in [''MySQL'', ''MariaDB'']'
+            - message: passwordPlugin only applies to MariaDB
+              rule: '!has(self.mysql) || !has(self.mysql.passwordPlugin) || self.engine
+                == ''MariaDB'''
             - message: MTLS cannot be used when TLS is disabled
               rule: '!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure
                 != ''DisableTLS'' || (self.admin.authMethod != ''MTLS'' && !self.authMethods.exists(m,

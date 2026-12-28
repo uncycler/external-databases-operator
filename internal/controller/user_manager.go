@@ -47,11 +47,19 @@ type userManager struct {
 	Now      func() time.Time
 }
 
-func username(user *externaldatabasesv1alpha1.DatabaseUser) string {
+// maxUsername returns the longest name an engine accepts, within the limit of the API.
+func maxUsername(kind externaldatabasesv1alpha1.Engine) int {
+	if kind == externaldatabasesv1alpha1.EngineMySQL {
+		return 32
+	}
+	return 63
+}
+
+func username(user *externaldatabasesv1alpha1.DatabaseUser, kind externaldatabasesv1alpha1.Engine) string {
 	if user.Spec.Username != "" {
 		return user.Spec.Username
 	}
-	return naming.Shorten(user.Namespace+"-"+user.Name, maxPostgreSQLName)
+	return naming.Shorten(user.Namespace+"-"+user.Name, maxUsername(kind))
 }
 
 func (r *userManager) reconcile(
@@ -127,10 +135,17 @@ func (r *userManager) ensure(
 	if err != nil {
 		return renewAt, err
 	}
+	if err := checkEngineBlocks(server.spec.Engine, user.Spec.PostgreSQL != nil, user.Spec.MySQL != nil); err != nil {
+		return renewAt, err
+	}
+	if limit := maxUsername(server.spec.Engine); len(user.Spec.Username) > limit {
+		return renewAt, problemf(reasonInvalidConfiguration, "username is longer than the %d characters that %s allows",
+			limit, server.spec.Engine)
+	}
 	if err := r.checkSharedNames(ctx, user, server, method); err != nil {
 		return renewAt, err
 	}
-	desired, err := r.desiredUser(ctx, user)
+	desired, err := r.desiredUser(ctx, user, server.spec.Engine)
 	if err != nil {
 		return renewAt, err
 	}
@@ -230,9 +245,16 @@ func (r *userManager) ensurePassword(
 	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, secret *corev1.Secret, creds credentials,
 	secretSpec externaldatabasesv1alpha1.CredentialsSecret, eng engine.Engine, admin, login engine.Config,
 ) (renewAt time.Time, err error) {
-	password, changedAt, changed := passwordChange(user, secret, creds.username, r.Now())
+	password, changedAt, changed, rotated := passwordChange(user, secret, creds.username, r.Now())
 	if user.Spec.PasswordRotation != nil {
 		renewAt = changedAt.Add(user.Spec.PasswordRotation.Interval.Duration)
+	}
+	// Only MySQL accepts two passwords for a while.
+	overlapEnds := changedAt.Add(passwordOverlap)
+	overlaps := r.Now().Before(overlapEnds)
+	if overlaps && creds.server.Engine == externaldatabasesv1alpha1.EngineMySQL &&
+		(renewAt.IsZero() || overlapEnds.Before(renewAt)) {
+		renewAt = overlapEnds
 	}
 	creds.password, login.Password = password, password
 	data, err := creds.data(secretSpec.Templates)
@@ -244,8 +266,13 @@ func (r *userManager) ensurePassword(
 	}
 	user.Status.PasswordChangedAt = &metav1.Time{Time: changedAt.Truncate(time.Second)}
 	user.Status.CertificateExpiresAt = nil
-	if err := applyPassword(ctx, eng, admin, login, changed); err != nil {
+	if err := applyPassword(ctx, eng, admin, login, changed, rotated); err != nil {
 		return renewAt, userProblem(user, externaldatabasesv1alpha1.ConditionAuthenticated, engineProblem(err))
+	}
+	if !overlaps {
+		if err := eng.ForgetOldPassword(ctx, admin, creds.username); err != nil {
+			return renewAt, engineProblem(err)
+		}
 	}
 	if changed && secret != nil {
 		r.Recorder.Eventf(user, nil, corev1.EventTypeNormal, "PasswordChanged", "EnsureUser", "The password was changed")
@@ -265,11 +292,6 @@ func (r *userManager) ensureCertificate(
 	if pair != nil && certificateValid(pair.Leaf, creds.username, authority, lifetime, r.Now()) {
 		creds.cert, creds.key = secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey]
 	} else {
-		// The user may have had a password before. It goes first, because nothing would show later
-		// that it is still there.
-		if err := eng.SetPassword(ctx, admin, creds.username, ""); err != nil {
-			return renewAt, userProblem(user, externaldatabasesv1alpha1.ConditionAuthenticated, engineProblem(err))
-		}
 		if creds.cert, creds.key, err = authority.Issue(creds.username, lifetime, r.Now()); err != nil {
 			return renewAt, problemf(reasonClientCAUnavailable, "issuing a certificate: %w", err)
 		}
@@ -280,6 +302,11 @@ func (r *userManager) ensureCertificate(
 		pair = &issued
 	}
 	renewAt = ca.RenewAt(pair.Leaf)
+	// Every time, because the user may have had a password before, or someone may have weakened what the
+	// account requires. The login below would not show either.
+	if err := eng.SetCredentials(ctx, admin, creds.username, engine.Credentials{Certificate: pair.Leaf}); err != nil {
+		return renewAt, userProblem(user, externaldatabasesv1alpha1.ConditionAuthenticated, engineProblem(err))
+	}
 
 	data, err := creds.data(secretSpec.Templates)
 	if err != nil {
@@ -334,7 +361,7 @@ func userProblem(user *externaldatabasesv1alpha1.DatabaseUser, conditionType str
 
 // applyPassword makes sure that the user can log in. A password that already works is left alone.
 func applyPassword(
-	ctx context.Context, eng engine.Engine, admin, login engine.Config, changed bool,
+	ctx context.Context, eng engine.Engine, admin, login engine.Config, changed, rotated bool,
 ) error {
 	if !changed {
 		err := eng.CheckLogin(ctx, login)
@@ -342,7 +369,8 @@ func applyPassword(
 			return err
 		}
 	}
-	if err := eng.SetPassword(ctx, admin, login.Username, login.Password); err != nil {
+	credentials := engine.Credentials{Password: login.Password, KeepOldPassword: rotated}
+	if err := eng.SetCredentials(ctx, admin, login.Username, credentials); err != nil {
 		return err
 	}
 	return eng.CheckLogin(ctx, login)
@@ -365,13 +393,13 @@ func authMethod(
 
 // desiredUser translates the resource for the engine, and finds the databases it refers to.
 func (r *userManager) desiredUser(
-	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser,
+	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, kind externaldatabasesv1alpha1.Engine,
 ) (engine.User, error) {
 	desired := engine.User{
-		Name:            username(user),
+		Name:            username(user, kind),
 		ResourceID:      string(user.UID),
 		Adopt:           user.Spec.AdoptionPolicy == externaldatabasesv1alpha1.AdoptionPolicyAdopt,
-		PreviouslyOwned: user.Status.Ownership != "" && user.Status.Username == username(user),
+		PreviouslyOwned: user.Status.Ownership != "" && user.Status.Username == username(user, kind),
 	}
 	known := map[externaldatabasesv1alpha1.DatabaseReference]int{}
 	access := func(ref externaldatabasesv1alpha1.DatabaseReference) (*engine.DatabaseAccess, error) {
@@ -398,6 +426,19 @@ func (r *userManager) desiredUser(
 			return engine.User{}, err
 		}
 		found.Level = levels[grant.Access]
+	}
+	if user.Spec.MySQL != nil {
+		for _, grant := range user.Spec.MySQL.Grants {
+			found, err := access(grant.DatabaseRef)
+			if err != nil {
+				return engine.User{}, err
+			}
+			native := engine.MySQLGrant{Database: found.Database, Tables: grant.Tables}
+			for _, privilege := range grant.Privileges {
+				native.Privileges = append(native.Privileges, string(privilege))
+			}
+			desired.MySQLGrants = append(desired.MySQLGrants, native)
+		}
 	}
 	if user.Spec.PostgreSQL == nil {
 		return desired, nil

@@ -16,7 +16,7 @@
     },
     "imagePullSecrets": {"type": "array", "items": {"type": "object"}},
     "replicas": {"type": "integer", "minimum": 0},
-    "engines": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["PostgreSQL"]}},
+    "engines": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["PostgreSQL", "MySQL", "MariaDB"]}},
     "secretAccess": {
       "type": "object",
       "additionalProperties": false,

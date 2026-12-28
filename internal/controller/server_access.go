@@ -145,7 +145,18 @@ func (r *ServerAccess) connection(
 func (r *ServerAccess) engineConfig(
 	ctx context.Context, spec *externaldatabasesv1alpha1.DatabaseServerSpec, refNamespace string,
 ) (engine.Config, error) {
-	cfg := engine.Config{Username: spec.Admin.Username, MaintenanceDatabase: "postgres"}
+	cfg := engine.Config{Username: spec.Admin.Username}
+	switch spec.Engine {
+	case externaldatabasesv1alpha1.EnginePostgreSQL:
+		cfg.MaintenanceDatabase = "postgres"
+	case externaldatabasesv1alpha1.EngineMariaDB:
+		if slices.Contains(spec.AuthMethods, externaldatabasesv1alpha1.AuthMethodPassword) {
+			cfg.PasswordPlugin = string(externaldatabasesv1alpha1.MariaDBEd25519)
+			if spec.MySQL != nil && spec.MySQL.PasswordPlugin != "" {
+				cfg.PasswordPlugin = string(spec.MySQL.PasswordPlugin)
+			}
+		}
+	}
 	if spec.PostgreSQL != nil && spec.PostgreSQL.MaintenanceDatabase != "" {
 		cfg.MaintenanceDatabase = spec.PostgreSQL.MaintenanceDatabase
 	}

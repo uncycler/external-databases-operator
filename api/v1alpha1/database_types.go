@@ -88,7 +88,23 @@ type PostgreSQLDatabase struct {
 	Extensions []PostgreSQLExtension `json:"extensions,omitempty"`
 }
 
+// MySQLDatabase holds settings that only apply to MySQL and MariaDB.
+type MySQLDatabase struct {
+	// characterSet is the default for new tables, such as utf8mb4. Defaults to that of the server.
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[a-z0-9_]+$`
+	// +optional
+	CharacterSet string `json:"characterSet,omitempty"`
+
+	// collation is the default for new tables, such as utf8mb4_bin.
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[a-z0-9_]+$`
+	// +optional
+	Collation string `json:"collation,omitempty"`
+}
+
 // DatabaseParameters holds the settings shared by Database and ClusterDatabase.
+// +kubebuilder:validation:XValidation:rule="!(has(self.postgresql) && has(self.mysql))",message="only one engine block is allowed"
 // +kubebuilder:validation:XValidation:rule="has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name == oldSelf.name)",message="name is immutable"
 // +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.encoding) ? self.postgresql.encoding : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.encoding) ? oldSelf.postgresql.encoding : "")`,message="encoding is immutable"
 // +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.collate) ? self.postgresql.collate : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.collate) ? oldSelf.postgresql.collate : "")`,message="collate is immutable"
@@ -115,6 +131,10 @@ type DatabaseParameters struct {
 	// postgresql holds settings that only apply to PostgreSQL.
 	// +optional
 	PostgreSQL *PostgreSQLDatabase `json:"postgresql,omitempty"`
+
+	// mysql holds settings that only apply to MySQL and MariaDB.
+	// +optional
+	MySQL *MySQLDatabase `json:"mysql,omitempty"`
 }
 
 // DatabaseSpec defines a logical database.

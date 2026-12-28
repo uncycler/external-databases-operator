@@ -47,11 +47,13 @@ const (
 )
 
 // Engine is a supported database engine.
-// +kubebuilder:validation:Enum=PostgreSQL
+// +kubebuilder:validation:Enum=PostgreSQL;MySQL;MariaDB
 type Engine string
 
 const (
 	EnginePostgreSQL Engine = "PostgreSQL"
+	EngineMySQL      Engine = "MySQL"
+	EngineMariaDB    Engine = "MariaDB"
 )
 
 // AuthMethod is a way of authenticating to a server.

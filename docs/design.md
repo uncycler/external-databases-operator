@@ -1,7 +1,7 @@
 # Design
 
 Status: agreed on 2026-12-28. For now, the operator manages databases and users on
-PostgreSQL, with passwords or client certificates.
+PostgreSQL, MySQL and MariaDB, with passwords or client certificates.
 
 ## Purpose
 
@@ -18,7 +18,7 @@ run in Kubernetes by another operator. The operator never provisions servers.
 - Services whose users are managed through a provider API, such as MongoDB Atlas
   or AWS ElastiCache
 - Azure Entra and GCP IAM authentication
-- MariaDB and Elasticsearch
+- Elasticsearch
 - A webhook that injects credentials into pods
 - Out-of-process engine plugins
 - Certificate revocation lists
@@ -41,7 +41,7 @@ own namespace, or cluster-wide ones that allow its namespace. Without
 `allowedNamespaces`, a cluster-wide resource allows no namespace. A
 `ClusterDatabase` can only reference a `ClusterDatabaseServer`.
 
-`Database` applies to PostgreSQL, MySQL and MongoDB. Redis and OpenSearch users
+`Database` applies to PostgreSQL, MySQL, MariaDB and MongoDB. Redis and OpenSearch users
 reference a server directly.
 
 ### What `Database` manages
@@ -55,7 +55,7 @@ records the name and says so in its status.
 - **Presets**, granted per database: `ReadOnly`, `ReadWrite`, `Owner`. A user can
   have several grants.
 - **Engine block**, for native permissions: PostgreSQL schema and table grants,
-  MongoDB roles, Redis ACL rules, OpenSearch index and cluster permissions.
+  MySQL privileges, MongoDB roles, Redis ACL rules, OpenSearch index and cluster permissions.
 
 At most one engine block is allowed, checked at admission. A block that does not
 match the server's engine is reported in the status.
@@ -72,10 +72,14 @@ The default is `<namespace>-<name>`, and `spec.username` overrides it.
 
 ## Engines
 
-PostgreSQL, MySQL, MongoDB, Redis/Valkey and OpenSearch. Each is a Go package
+PostgreSQL, MySQL, MariaDB, MongoDB, Redis/Valkey and OpenSearch. Each is a Go package
 behind a common interface, compiled into the operator and enabled by a flag. The
 interface separates the engine from the way its users are managed, so a
 provider API can be added later.
+
+MySQL and MariaDB are two engines in one package. They differ in how passwords are
+stored, and only MySQL accepts two passwords for a while. A server that runs the other
+product is reported.
 
 Redis does not copy ACL users to replicas or other cluster nodes. A server
 therefore accepts several endpoints, and Redis users are applied to every node.
@@ -94,8 +98,11 @@ reports failures. It never falls back to a weaker method on its own.
 | Generated password over verified TLS | All |
 | AWS IAM | RDS PostgreSQL and MySQL |
 
-- On MySQL, the certificate is a requirement attached to an account, not the
-  identity itself.
+- On MySQL and MariaDB, the certificate is a requirement attached to an account, not
+  the identity itself. The account requires both the subject and the issuing CA, so
+  other CAs that the server trusts cannot open it.
+- MariaDB passwords use the plugin `ed25519`, which the database admin installs. The
+  weaker `mysql_native_password` needs an explicit setting.
 - On Redis and Valkey, certificate login needs a release that supports
   `tls-auth-clients-user`. Older releases get passwords only.
 - With AWS IAM, the operator configures the database user. IAM policies and pod
@@ -156,6 +163,9 @@ username, which removes the old database user.
 4. Once every server that accepts certificates is confirmed, the next CA replaces
    the current one, and servers no longer need to trust the old one.
 
+On MySQL and MariaDB, an account accepts one CA at a time. In step 3, applications with
+an earlier certificate cannot open new connections until they read the new one.
+
 A fingerprint that does not belong to a CA of the operator is refused.
 
 ### Supplying a CA
@@ -184,15 +194,16 @@ configurable too.
 
 On demand, by changing the value of the annotation
 `external-databases.mautadine.com/rotate-password`, or on a schedule that is off
-by default. MySQL 8 and Redis accept the
-old and new passwords during an overlap. PostgreSQL and MongoDB do not, so new
+by default. MySQL accepts the old password for another hour, and Redis can accept
+two passwords as well. PostgreSQL, MariaDB and MongoDB cannot, so new
 connections may fail until the pod reads the updated Secret.
 
 ## Lifecycle
 
 - **Existing objects:** never taken over unless the resource opts in to adoption.
 - **Proof of ownership:** the resource's ID is stored on the server, on PostgreSQL
-  in the comment of the owner role. It is written before the database is created.
+  in the comment of the owner role, on MySQL and MariaDB in a small database named
+  `external_databases_operator`. It is written before the object is created.
   Nothing without the right ID is ever changed or dropped, even if the status of
   the resource is lost or wrong.
 - **Drift:** permissions are checked every 10 minutes by default, configurable per
@@ -207,7 +218,9 @@ connections may fail until the pod reads the updated Secret.
 - **Deleting a user:** the default is `Delete`. Login is blocked and sessions are
   ended first. On PostgreSQL, owned objects move to a non-login owner role that
   the operator creates per database, then the user is dropped. If the transfer
-  fails, the user stays blocked and the status explains why.
+  fails, the user stays blocked and the status explains why. On MySQL and MariaDB,
+  tables have no owner, but a user that defined views or routines stays blocked until
+  they have another definer.
 - **Dependents:** a finalizer blocks deletion of a server or database that is
   still referenced, and the status lists the dependents. The annotation
   `external-databases.mautadine.com/force-delete: "true"` removes a resource
@@ -236,8 +249,8 @@ still maintain, tested in CI.
 ## Delivery order
 
 1. PostgreSQL with password and mTLS, then the first `v1alpha1` release
-2. MongoDB
-3. MySQL
+2. MySQL and MariaDB
+3. MongoDB
 4. Redis and Valkey
 5. OpenSearch
 6. AWS IAM

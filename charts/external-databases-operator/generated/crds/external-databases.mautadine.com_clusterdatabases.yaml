@@ -134,6 +134,22 @@ spec:
                 - Retain
                 - Delete
                 type: string
+              mysql:
+                description: mysql holds settings that only apply to MySQL and MariaDB.
+                properties:
+                  characterSet:
+                    description: characterSet is the default for new tables, such
+                      as utf8mb4. Defaults to that of the server.
+                    maxLength: 64
+                    pattern: ^[a-z0-9_]+$
+                    type: string
+                  collation:
+                    description: collation is the default for new tables, such as
+                      utf8mb4_bin.
+                    maxLength: 64
+                    pattern: ^[a-z0-9_]+$
+                    type: string
+                type: object
               name:
                 description: name of the database on the server. Defaults to the name
                   of the resource.
@@ -234,6 +250,8 @@ spec:
             - serverRef
             type: object
             x-kubernetes-validations:
+            - message: only one engine block is allowed
+              rule: '!(has(self.postgresql) && has(self.mysql))'
             - message: name is immutable
               rule: has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name
                 == oldSelf.name)

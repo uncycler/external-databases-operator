@@ -26,6 +26,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -148,4 +149,53 @@ func newKey() (*ecdsa.PrivateKey, []byte, error) {
 
 func encode(blockType string, der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der})
+}
+
+// attributeNames are the short names OpenSSL uses. Others are shown as numbers.
+var attributeNames = map[string]string{
+	"2.5.4.3": "CN", "2.5.4.4": "SN", "2.5.4.5": "serialNumber", "2.5.4.6": "C", "2.5.4.7": "L",
+	"2.5.4.8": "ST", "2.5.4.9": "street", "2.5.4.10": "O", "2.5.4.11": "OU", "2.5.4.12": "title",
+	"2.5.4.17": "postalCode", "2.5.4.42": "GN", "1.2.840.113549.1.9.1": "emailAddress",
+	"0.9.2342.19200300.100.1.1": "UID", "0.9.2342.19200300.100.1.25": "DC",
+}
+
+// OpenSSLName formats the subject or issuer of a certificate the way MySQL compares it, which is that of
+// X509_NAME_oneline in OpenSSL 3, such as /O=Example/CN=app. Servers built with another library can format
+// names that contain a slash, a plus sign or grouped parts differently, and then refuse the certificate.
+func OpenSSLName(raw []byte) (string, error) {
+	var name []asn1.RawValue
+	if rest, err := asn1.Unmarshal(raw, &name); err != nil || len(rest) > 0 {
+		return "", fmt.Errorf("invalid name in certificate: %w", err)
+	}
+	var out strings.Builder
+	for _, set := range name {
+		separator := "/"
+		for rest := set.Bytes; len(rest) > 0; {
+			var attribute struct {
+				Type  asn1.ObjectIdentifier
+				Value asn1.RawValue
+			}
+			var err error
+			if rest, err = asn1.Unmarshal(rest, &attribute); err != nil {
+				return "", fmt.Errorf("invalid name in certificate: %w", err)
+			}
+			short, ok := attributeNames[attribute.Type.String()]
+			if !ok {
+				short = attribute.Type.String()
+			}
+			out.WriteString(separator + short + "=")
+			separator = "+"
+			for _, b := range attribute.Value.Bytes {
+				switch {
+				case b < ' ' || b > '~':
+					fmt.Fprintf(&out, `\x%02X`, b)
+				case b == '/' || b == '+':
+					out.WriteString(`\` + string(b))
+				default:
+					out.WriteByte(b)
+				}
+			}
+		}
+	}
+	return out.String(), nil
 }

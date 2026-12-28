@@ -10,4 +10,4 @@ Back up the Secret with the same name. If it is lost, every server needs a new C
 The operator can only use Secrets in: {{ append .Values.secretAccess.namespaces .Release.Namespace | uniq | join ", " }}
 {{- end }}
 
-Getting started: {{ .Chart.Home }}/blob/main/docs/engines/postgresql.md
+Getting started: {{ .Chart.Home }}/blob/main/docs/installation.md

@@ -83,6 +83,10 @@ func usesDatabase(user *externaldatabasesv1alpha1.DatabaseUser, kind, name strin
 	}) {
 		return true
 	}
+	if user.Spec.MySQL != nil && slices.ContainsFunc(user.Spec.MySQL.Grants,
+		func(g externaldatabasesv1alpha1.MySQLGrant) bool { return matches(g.DatabaseRef) }) {
+		return true
+	}
 	return user.Spec.PostgreSQL != nil && slices.ContainsFunc(user.Spec.PostgreSQL.Grants,
 		func(g externaldatabasesv1alpha1.PostgreSQLGrant) bool { return matches(g.DatabaseRef) })
 }

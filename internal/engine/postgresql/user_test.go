@@ -17,6 +17,7 @@ limitations under the License.
 package postgresql
 
 import (
+	"crypto/x509"
 	"errors"
 	"slices"
 	"strings"
@@ -48,7 +49,7 @@ func (f fixture) ensureUserFails(user engine.User, want error) {
 func (f fixture) login(user engine.User, database string) *pgx.Conn {
 	f.Helper()
 	f.ensureUser(user)
-	if err := (Engine{}).SetPassword(f.Context(), f.cfg, user.Name, pgserver.Password); err != nil {
+	if err := (Engine{}).SetCredentials(f.Context(), f.cfg, user.Name, engine.Credentials{Password: pgserver.Password}); err != nil {
 		f.Fatal(err)
 	}
 	conn, err := f.server.Connect(f.Context(), user.Name, database)
@@ -341,7 +342,7 @@ func TestPassword(t *testing.T) {
 		}
 		check(engine.ErrAuthentication)
 		for _, password := range []string{"first", "second"} {
-			if err := (Engine{}).SetPassword(t.Context(), f.cfg, user.Name, password); err != nil {
+			if err := (Engine{}).SetCredentials(t.Context(), f.cfg, user.Name, engine.Credentials{Password: password}); err != nil {
 				t.Fatal(err)
 			}
 			cfg.Password = password
@@ -349,12 +350,12 @@ func TestPassword(t *testing.T) {
 		}
 		cfg.Password = "first"
 		check(engine.ErrAuthentication)
-		if err := (Engine{}).SetPassword(t.Context(), f.cfg, user.Name, ""); err != nil {
+		if err := (Engine{}).SetCredentials(t.Context(), f.cfg, user.Name, engine.Credentials{Certificate: &x509.Certificate{}}); err != nil {
 			t.Fatal(err)
 		}
 		cfg.Password = "second"
 		check(engine.ErrAuthentication)
-		if err := (Engine{}).SetPassword(t.Context(), f.cfg, user.Name, "second"); err != nil {
+		if err := (Engine{}).SetCredentials(t.Context(), f.cfg, user.Name, engine.Credentials{Password: "second"}); err != nil {
 			t.Fatal(err)
 		}
 		// The credentials are right even where the user has no access.

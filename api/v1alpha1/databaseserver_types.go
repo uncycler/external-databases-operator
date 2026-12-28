@@ -111,8 +111,29 @@ type PostgreSQLServer struct {
 	MaintenanceDatabase string `json:"maintenanceDatabase,omitempty"`
 }
 
+// MariaDBPasswordPlugin is how a MariaDB server checks passwords.
+// +kubebuilder:validation:Enum=ed25519;mysql_native_password
+type MariaDBPasswordPlugin string
+
+const (
+	MariaDBEd25519 MariaDBPasswordPlugin = "ed25519"
+	MariaDBNative  MariaDBPasswordPlugin = "mysql_native_password"
+)
+
+// MySQLServer holds settings that only apply to MySQL and MariaDB.
+type MySQLServer struct {
+	// passwordPlugin is how a MariaDB server checks the passwords of users. Defaults to ed25519, which
+	// the database admin has to install. mysql_native_password works everywhere, but is weaker. MySQL
+	// always uses caching_sha2_password.
+	// +optional
+	PasswordPlugin MariaDBPasswordPlugin `json:"passwordPlugin,omitempty"`
+}
+
 // DatabaseServerSpec defines a database server that the operator connects to but does not run.
-// +kubebuilder:validation:XValidation:rule="self.engine != 'PostgreSQL' || size(self.endpoints) == 1",message="PostgreSQL accepts exactly one endpoint"
+// +kubebuilder:validation:XValidation:rule="size(self.endpoints) == 1",message="this engine accepts exactly one endpoint"
+// +kubebuilder:validation:XValidation:rule="!has(self.postgresql) || self.engine == 'PostgreSQL'",message="postgresql settings only apply to PostgreSQL"
+// +kubebuilder:validation:XValidation:rule="!has(self.mysql) || self.engine in ['MySQL', 'MariaDB']",message="mysql settings only apply to MySQL and MariaDB"
+// +kubebuilder:validation:XValidation:rule="!has(self.mysql) || !has(self.mysql.passwordPlugin) || self.engine == 'MariaDB'",message="passwordPlugin only applies to MariaDB"
 // +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure != 'DisableTLS' || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="MTLS cannot be used when TLS is disabled"
 type DatabaseServerSpec struct {
 	// engine run by the server.
@@ -166,6 +187,10 @@ type DatabaseServerSpec struct {
 	// postgresql holds settings that only apply to PostgreSQL.
 	// +optional
 	PostgreSQL *PostgreSQLServer `json:"postgresql,omitempty"`
+
+	// mysql holds settings that only apply to MySQL and MariaDB.
+	// +optional
+	MySQL *MySQLServer `json:"mysql,omitempty"`
 }
 
 // DatabaseServerStatus defines the observed state of a server.

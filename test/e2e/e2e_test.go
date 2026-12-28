@@ -31,6 +31,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/uncycler/external-databases-operator/test/mysqlserver"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
 	"github.com/uncycler/external-databases-operator/test/utils"
 )
@@ -522,6 +523,133 @@ spec:
 			run("delete", "database.external-databases.mautadine.com", "shop", "-n", ns, "--timeout=1m")
 			run("delete", "databaseserver", "postgres", "-n", ns, "--timeout=1m")
 		})
+
+		DescribeTable("should let a pod log in with a client certificate, as in the MySQL guide", func(
+			engine, image, client, verify string,
+		) {
+			run := func(args ...string) string {
+				GinkgoHelper()
+				output, err := utils.Run(exec.Command("kubectl", args...))
+				Expect(err).NotTo(HaveOccurred())
+				return output
+			}
+			apply := func(manifest string) {
+				GinkgoHelper()
+				cmd := exec.Command("kubectl", "apply", "-f", "-")
+				cmd.Stdin = strings.NewReader(manifest)
+				_, err := utils.Run(cmd)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			ns := "e2e-" + client
+			run("create", "namespace", ns)
+			DeferCleanup(func() {
+				_, _ = utils.Run(exec.Command("kubectl", "delete", "namespace", ns, "--ignore-not-found", "--wait=false"))
+			})
+
+			By("running a server that trusts the CA published by the operator")
+			clientCA := run("get", "configmap", "external-databases-operator-client-ca", "-n", namespace,
+				"-o", `jsonpath={.data.ca\.crt}`)
+			serverCA, err := pgserver.NewCA()
+			Expect(err).NotTo(HaveOccurred())
+			cert, key, err := serverCA.Issue("db." + ns + ".svc")
+			Expect(err).NotTo(HaveOccurred())
+			run("create", "secret", "generic", "setup", "-n", ns,
+				"--from-literal=ca.crt="+clientCA, "--from-literal=server.crt="+string(cert),
+				"--from-literal=server.key="+string(key))
+			run("create", "secret", "generic", "init", "-n", ns,
+				"--from-literal=init.sql="+mysqlserver.InitSQL(engine == "MariaDB"))
+			run("create", "configmap", "server-ca", "-n", ns, "--from-literal=ca.crt="+string(serverCA.PEM))
+			run("create", "secret", "generic", "admin", "-n", ns, "--from-literal=password="+mysqlserver.Password)
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: db, namespace: ` + ns + `, labels: {app: db}}
+spec:
+  containers:
+    - name: db
+      image: ` + image + `
+      args: [--ssl-ca=/setup/ca.crt, --ssl-cert=/setup/server.crt, --ssl-key=/setup/server.key]
+      env:
+        - {name: MYSQL_ROOT_PASSWORD, value: e2e-password}
+      volumeMounts:
+        - {name: setup, mountPath: /setup}
+        - {name: init, mountPath: /docker-entrypoint-initdb.d}
+  volumes:
+    - {name: setup, secret: {secretName: setup}}
+    - {name: init, secret: {secretName: init}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: db, namespace: ` + ns + `}
+spec: {selector: {app: db}, ports: [{port: 3306}]}
+`)
+			run("wait", "pod/db", "-n", ns, "--for=condition=Ready", "--timeout=4m")
+			// The temporary server that initialises the data does not listen on TCP.
+			Eventually(func() error {
+				_, err := utils.Run(exec.Command("kubectl", "exec", "db", "-n", ns, "--",
+					"bash", "-c", "</dev/tcp/127.0.0.1/3306"))
+				return err
+			}).Should(Succeed())
+			apply(`
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseServer
+metadata: {name: db, namespace: ` + ns + `}
+spec:
+  engine: ` + engine + `
+  endpoints: [{host: db.` + ns + `.svc}]
+  tls: {caRef: {kind: ConfigMap, name: server-ca}}
+  admin: {username: ` + mysqlserver.AdminUser + `, authMethod: Password, secretRef: {name: admin}}
+  authMethods: [MTLS]
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: Database
+metadata: {name: shop, namespace: ` + ns + `}
+spec: {serverRef: {name: db}}
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseUser
+metadata: {name: app, namespace: ` + ns + `}
+spec:
+  serverRef: {name: db}
+  grants: [{databaseRef: {name: shop}, access: Owner}]
+  secret:
+    templates:
+      my.cnf: |
+        [client]
+        host = {{ .host }}
+        port = {{ .port }}
+        user = {{ .username }}
+        ` + verify + `
+        ssl-ca = /credentials/ca.crt
+        ssl-cert = /credentials/tls.crt
+        ssl-key = /credentials/tls.key
+`)
+			run("wait", "databaseuser/app", "-n", ns, "--for=condition=Ready", "--timeout=4m")
+
+			By("logging in from a pod that does not run as root")
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: ` + ns + `}
+spec:
+  restartPolicy: Never
+  securityContext: {runAsUser: 1000, runAsNonRoot: true, fsGroup: 1000}
+  containers:
+    - name: client
+      image: ` + image + `
+      command: [` + client + `, --defaults-file=/credentials/my.cnf, shop, -e, "CREATE TABLE t (i INT); SELECT CURRENT_USER()"]
+      volumeMounts: [{name: credentials, mountPath: /credentials, readOnly: true}]
+  volumes: [{name: credentials, secret: {secretName: app, defaultMode: 0440}}]
+`)
+			run("wait", "pod/client", "-n", ns, "--for=jsonpath={.status.phase}=Succeeded", "--timeout=2m")
+			Expect(run("logs", "client", "-n", ns)).To(ContainSubstring(ns + "-app@%"))
+			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
+			run("delete", "database.external-databases.mautadine.com", "shop", "-n", ns, "--timeout=1m")
+			run("delete", "databaseserver", "db", "-n", ns, "--timeout=1m")
+		},
+			Entry("on MySQL", "MySQL", "mysql:8.4", "mysql", "ssl-mode = VERIFY_IDENTITY"),
+			Entry("on MariaDB", "MariaDB", "mariadb:11.4", "mariadb", "ssl-verify-server-cert"),
+		)
 	})
 })
 

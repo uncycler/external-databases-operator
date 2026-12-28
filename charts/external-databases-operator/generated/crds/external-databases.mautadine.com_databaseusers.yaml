@@ -148,6 +148,88 @@ spec:
                 - message: each database can only be granted once
                   rule: self.all(a, self.exists_one(b, b.databaseRef.name == a.databaseRef.name
                     && b.databaseRef.kind == a.databaseRef.kind))
+              mysql:
+                description: mysql holds native MySQL and MariaDB permissions.
+                properties:
+                  grants:
+                    description: grants of native privileges, added to the presets
+                      in spec.grants.
+                    items:
+                      description: MySQLGrant gives native privileges on a database,
+                        or on some of its tables.
+                      properties:
+                        databaseRef:
+                          description: databaseRef is the database to grant privileges
+                            on. It must be on the user's server.
+                          properties:
+                            kind:
+                              default: Database
+                              description: kind of the database.
+                              enum:
+                              - Database
+                              - ClusterDatabase
+                              type: string
+                            name:
+                              description: name of the database resource, not of the
+                                database on the server.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        privileges:
+                          description: privileges to grant.
+                          items:
+                            description: MySQLPrivilege is a native MySQL privilege.
+                            enum:
+                            - SELECT
+                            - INSERT
+                            - UPDATE
+                            - DELETE
+                            - CREATE
+                            - DROP
+                            - ALTER
+                            - INDEX
+                            - REFERENCES
+                            - TRIGGER
+                            - CREATE VIEW
+                            - SHOW VIEW
+                            - EXECUTE
+                            - CREATE ROUTINE
+                            - ALTER ROUTINE
+                            - EVENT
+                            - LOCK TABLES
+                            - CREATE TEMPORARY TABLES
+                            type: string
+                          maxItems: 18
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        tables:
+                          description: tables or views to grant privileges on. When
+                            unset, the grant covers the whole database.
+                          items:
+                            maxLength: 64
+                            minLength: 1
+                            type: string
+                          maxItems: 128
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - databaseRef
+                      - privileges
+                      type: object
+                      x-kubernetes-validations:
+                      - message: a privilege only applies to whole databases
+                        rule: '!has(self.tables) || !self.privileges.exists(p, p in
+                          [''EXECUTE'', ''CREATE ROUTINE'', ''ALTER ROUTINE'', ''EVENT'',
+                          ''LOCK TABLES'', ''CREATE TEMPORARY TABLES''])'
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               passwordRotation:
                 description: passwordRotation changes the password on a schedule.
                   Only used with Password.
@@ -359,7 +441,8 @@ spec:
               username:
                 description: |-
                   username on the server. Defaults to <namespace>-<name>, shortened with a hash when it is too
-                  long. Changing it replaces the user on the server, which invalidates earlier certificates.
+                  long. MySQL allows 32 characters, and the other engines 63. Changing it replaces the user on the
+                  server, which invalidates earlier certificates.
                 maxLength: 63
                 minLength: 1
                 pattern: ^[A-Za-z0-9_][A-Za-z0-9_-]*$
@@ -370,6 +453,9 @@ spec:
             required:
             - serverRef
             type: object
+            x-kubernetes-validations:
+            - message: only one engine block is allowed
+              rule: '!(has(self.postgresql) && has(self.mysql))'
           status:
             description: status defines the observed state of DatabaseUser
             properties:

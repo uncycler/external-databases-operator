@@ -138,6 +138,11 @@ func (r *serverChecker) check(
 		set(authenticated, metav1.ConditionFalse, reasonAuthenticationFailed, err.Error())
 		set(ready, metav1.ConditionFalse, reasonAuthenticationFailed, err.Error())
 		return nil
+	case errors.Is(err, engine.ErrUnsupportedServer):
+		set(connected, metav1.ConditionTrue, reasonConnected, "The server is reachable")
+		set(authenticated, metav1.ConditionTrue, reasonAuthenticated, "The admin account can log in")
+		set(ready, metav1.ConditionFalse, reasonUnsupportedServer, err.Error())
+		return nil
 	case err != nil:
 		set(connected, metav1.ConditionFalse, reasonConnectionFailed, err.Error())
 		set(authenticated, metav1.ConditionUnknown, reasonNotChecked, "The server is not reachable")
