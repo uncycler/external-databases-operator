@@ -3,8 +3,8 @@
 A Kubernetes operator that manages databases, users and permissions on database
 servers it does not run, and delivers credentials that pods can mount directly.
 
-> **Status: early development.** The project is scaffolded, but the resources
-> have no real fields and the controllers do nothing yet.
+> **Status: early development.** The PostgreSQL API is defined and
+> validated, but the controllers do nothing yet.
 
 ## Goals
 

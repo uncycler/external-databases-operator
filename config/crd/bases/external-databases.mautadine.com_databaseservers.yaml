@@ -14,10 +14,26 @@ spec:
     singular: databaseserver
   scope: Namespaced
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.engine
+      name: Engine
+      type: string
+    - jsonPath: .spec.endpoints[0].host
+      name: Host
+      type: string
+    - jsonPath: .status.serverVersion
+      name: Version
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: DatabaseServer is the Schema for the databaseservers API
+        description: DatabaseServer is a database server usable from its own namespace.
         properties:
           apiVersion:
             description: |-
@@ -39,25 +55,170 @@ spec:
           spec:
             description: spec defines the desired state of DatabaseServer
             properties:
-              foo:
-                description: foo is an example field of DatabaseServer. Edit databaseserver_types.go
-                  to remove/update
+              admin:
+                description: admin is how the operator logs in to the server.
+                properties:
+                  authMethod:
+                    description: authMethod used by the admin account.
+                    enum:
+                    - MTLS
+                    - Password
+                    type: string
+                  secretRef:
+                    description: 'secretRef holds the credentials: the key password
+                      for Password, or tls.crt and tls.key for MTLS.'
+                    properties:
+                      name:
+                        description: name of the Secret.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  username:
+                    description: username of the admin account. No DatabaseUser may
+                      use this name with MTLS.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                required:
+                - authMethod
+                - secretRef
+                - username
+                type: object
+              authMethods:
+                description: |-
+                  authMethods lists the methods users may authenticate with, in order of preference.
+                  Users get the first one unless they select another. The operator never falls back to a
+                  later method by itself.
+                items:
+                  description: AuthMethod is a way of authenticating to a server.
+                  enum:
+                  - MTLS
+                  - Password
+                  type: string
+                maxItems: 8
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+                x-kubernetes-validations:
+                - message: authMethods must not contain duplicates
+                  rule: self.all(m, self.exists_one(n, n == m))
+              endpoints:
+                description: endpoints of the server.
+                items:
+                  description: Endpoint is a network address of a server.
+                  properties:
+                    host:
+                      description: host is a DNS name or IP address. The server's
+                        certificate must be valid for it.
+                      maxLength: 253
+                      minLength: 1
+                      pattern: ^[A-Za-z0-9._:-]+$
+                      type: string
+                    port:
+                      description: port defaults to the engine's standard port.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                  required:
+                  - host
+                  type: object
+                maxItems: 64
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+              engine:
+                description: engine run by the server.
+                enum:
+                - PostgreSQL
                 type: string
+                x-kubernetes-validations:
+                - message: engine is immutable
+                  rule: self == oldSelf
+              postgresql:
+                description: postgresql holds settings that only apply to PostgreSQL.
+                properties:
+                  maintenanceDatabase:
+                    default: postgres
+                    description: maintenanceDatabase is the database the operator
+                      connects to for server-wide operations.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                type: object
+              resyncInterval:
+                default: 10m
+                description: resyncInterval is how often the server is checked for
+                  manual changes.
+                format: duration
+                maxLength: 32
+                type: string
+                x-kubernetes-validations:
+                - message: resyncInterval must be at least 1m
+                  rule: self >= duration('1m')
+              tls:
+                description: |-
+                  tls configures how the server is verified. By default TLS is required and the certificate
+                  and hostname are checked against the system's trusted CAs.
+                properties:
+                  caRef:
+                    description: caRef is the CA that signed the server's certificate.
+                      Defaults to the system's trusted CAs.
+                    properties:
+                      key:
+                        default: ca.crt
+                        description: key holding the certificate.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      kind:
+                        default: Secret
+                        description: kind of the object holding the certificate.
+                        enum:
+                        - Secret
+                        - ConfigMap
+                        type: string
+                      name:
+                        description: name of the object.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  insecure:
+                    description: |-
+                      insecure turns off transport protection. Leave it unset to require TLS and verify the
+                      server's certificate and hostname.
+                    enum:
+                    - SkipVerify
+                    - DisableTLS
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: caRef has no effect when insecure is set
+                  rule: '!(has(self.caRef) && has(self.insecure))'
+            required:
+            - admin
+            - authMethods
+            - endpoints
+            - engine
             type: object
+            x-kubernetes-validations:
+            - message: PostgreSQL accepts exactly one endpoint
+              rule: self.engine != 'PostgreSQL' || size(self.endpoints) == 1
+            - message: MTLS cannot be used when TLS is disabled
+              rule: '!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure
+                != ''DisableTLS'' || (self.admin.authMethod != ''MTLS'' && !self.authMethods.exists(m,
+                m == ''MTLS''))'
           status:
             description: status defines the observed state of DatabaseServer
             properties:
               conditions:
-                description: |-
-                  conditions represent the current state of the DatabaseServer resource.
-                  Each condition has a unique type and reflects the status of a specific aspect of the resource.
-
-                  Standard condition types include:
-                  - "Available": the resource is fully functional
-                  - "Progressing": the resource is being created or updated
-                  - "Degraded": the resource failed to reach or maintain its desired state
-
-                  The status of each condition is one of True, False, or Unknown.
+                description: conditions of the server.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -116,6 +277,14 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              observedGeneration:
+                description: observedGeneration is the generation last handled by
+                  the operator.
+                format: int64
+                type: integer
+              serverVersion:
+                description: serverVersion reported by the server.
+                type: string
             type: object
         required:
         - spec

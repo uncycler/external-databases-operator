@@ -21,49 +21,25 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
-
-// ClusterDatabaseServerSpec defines the desired state of ClusterDatabaseServer
+// ClusterDatabaseServerSpec defines a server that several namespaces can use.
 type ClusterDatabaseServerSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
+	DatabaseServerSpec `json:",inline"`
 
-	// foo is an example field of ClusterDatabaseServer. Edit clusterdatabaseserver_types.go to remove/update
+	// allowedNamespaces may reference this server. No namespace is allowed when it is unset.
 	// +optional
-	Foo *string `json:"foo,omitempty"`
-}
-
-// ClusterDatabaseServerStatus defines the observed state of ClusterDatabaseServer.
-type ClusterDatabaseServerStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
-
-	// conditions represent the current state of the ClusterDatabaseServer resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
-	// +listType=map
-	// +listMapKey=type
-	// +optional
-	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	AllowedNamespaces *AllowedNamespaces `json:"allowedNamespaces,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster
+// +kubebuilder:printcolumn:name="Engine",type=string,JSONPath=`.spec.engine`
+// +kubebuilder:printcolumn:name="Host",type=string,JSONPath=`.spec.endpoints[0].host`
+// +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.status.serverVersion`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// ClusterDatabaseServer is the Schema for the clusterdatabaseservers API
+// ClusterDatabaseServer is a database server usable from the namespaces it allows.
 type ClusterDatabaseServer struct {
 	metav1.TypeMeta `json:",inline"`
 
@@ -77,7 +53,7 @@ type ClusterDatabaseServer struct {
 
 	// status defines the observed state of ClusterDatabaseServer
 	// +optional
-	Status ClusterDatabaseServerStatus `json:"status,omitzero"`
+	Status DatabaseServerStatus `json:"status,omitzero"`
 }
 
 // +kubebuilder:object:root=true

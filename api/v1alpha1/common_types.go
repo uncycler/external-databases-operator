@@ -1,0 +1,152 @@
+/*
+Copyright 2026 The external-databases-operator Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package v1alpha1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// Condition types shared by all kinds. Not every kind reports every condition.
+const (
+	// ConditionReady summarises the other conditions.
+	ConditionReady = "Ready"
+	// ConditionConnected reports whether the server is reachable over the configured transport.
+	ConditionConnected = "Connected"
+	// ConditionAuthenticated reports whether the declared authentication method works.
+	ConditionAuthenticated = "Authenticated"
+	// ConditionPermissionsApplied reports whether permissions match the spec.
+	ConditionPermissionsApplied = "PermissionsApplied"
+	// ConditionCredentialsReady reports whether the credentials Secret is up to date.
+	ConditionCredentialsReady = "CredentialsReady"
+	// ConditionInsecure is true while a server is used without TLS or without verifying its certificate.
+	ConditionInsecure = "Insecure"
+)
+
+// Engine is a supported database engine.
+// +kubebuilder:validation:Enum=PostgreSQL
+type Engine string
+
+const (
+	EnginePostgreSQL Engine = "PostgreSQL"
+)
+
+// AuthMethod is a way of authenticating to a server.
+// +kubebuilder:validation:Enum=MTLS;Password
+type AuthMethod string
+
+const (
+	// AuthMethodMTLS authenticates with a client certificate.
+	AuthMethodMTLS AuthMethod = "MTLS"
+	// AuthMethodPassword authenticates with a password.
+	AuthMethodPassword AuthMethod = "Password"
+)
+
+// DeletionPolicy decides what happens on the server when a resource is deleted.
+// +kubebuilder:validation:Enum=Retain;Delete
+type DeletionPolicy string
+
+const (
+	DeletionPolicyRetain DeletionPolicy = "Retain"
+	DeletionPolicyDelete DeletionPolicy = "Delete"
+)
+
+// AdoptionPolicy decides what happens when the object already exists on the server.
+// +kubebuilder:validation:Enum=Refuse;Adopt
+type AdoptionPolicy string
+
+const (
+	// AdoptionPolicyRefuse reports an error and leaves the existing object untouched.
+	AdoptionPolicyRefuse AdoptionPolicy = "Refuse"
+	// AdoptionPolicyAdopt takes over the existing object.
+	AdoptionPolicyAdopt AdoptionPolicy = "Adopt"
+)
+
+// Ownership records how the operator came to manage an object on the server.
+// +kubebuilder:validation:Enum=Created;Adopted
+type Ownership string
+
+const (
+	OwnershipCreated Ownership = "Created"
+	OwnershipAdopted Ownership = "Adopted"
+)
+
+// ServerReference points to a DatabaseServer in the same namespace, or to a ClusterDatabaseServer.
+type ServerReference struct {
+	// kind of the server.
+	// +kubebuilder:validation:Enum=DatabaseServer;ClusterDatabaseServer
+	// +kubebuilder:default=DatabaseServer
+	// +optional
+	Kind string `json:"kind,omitempty"`
+
+	// name of the server.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name"`
+}
+
+// ClusterServerReference points to a ClusterDatabaseServer.
+type ClusterServerReference struct {
+	// name of the ClusterDatabaseServer.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name"`
+}
+
+// DatabaseReference points to a Database in the same namespace, or to a ClusterDatabase.
+type DatabaseReference struct {
+	// kind of the database.
+	// +kubebuilder:validation:Enum=Database;ClusterDatabase
+	// +kubebuilder:default=Database
+	// +optional
+	Kind string `json:"kind,omitempty"`
+
+	// name of the database resource, not of the database on the server.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name"`
+}
+
+// SecretReference names a Secret. It is read from the resource's own namespace, or from the
+// operator's namespace when the resource is cluster-wide.
+type SecretReference struct {
+	// name of the Secret.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name"`
+}
+
+// AllowedNamespaces selects the namespaces that may reference a cluster-wide resource.
+// A namespace is allowed when it matches either field.
+// +kubebuilder:validation:XValidation:rule="has(self.names) || has(self.selector)",message="set names, selector or both"
+type AllowedNamespaces struct {
+	// names of allowed namespaces.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=63
+	// +listType=set
+	// +optional
+	Names []string `json:"names,omitempty"`
+
+	// selector matches namespace labels. An empty selector allows every namespace.
+	// +optional
+	Selector *metav1.LabelSelector `json:"selector,omitempty"`
+}

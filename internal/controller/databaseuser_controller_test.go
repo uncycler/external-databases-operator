@@ -54,7 +54,9 @@ var _ = Describe("DatabaseUser Controller", func() {
 						Name:      resourceName,
 						Namespace: resourceNamespace,
 					},
-					// TODO(user): Specify other spec details if needed.
+					Spec: externaldatabasesv1alpha1.DatabaseUserSpec{
+						ServerRef: externaldatabasesv1alpha1.ServerReference{Name: "pg"},
+					},
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}

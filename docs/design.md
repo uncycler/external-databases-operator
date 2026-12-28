@@ -1,6 +1,7 @@
 # Design
 
-Status: agreed on 2026-12-28, not implemented yet.
+Status: agreed on 2026-12-28. The PostgreSQL API types exist, the controllers do
+not act on them yet.
 
 ## Purpose
 
@@ -36,7 +37,8 @@ Group and version: `external-databases.mautadine.com/v1alpha1`
 | `DatabaseUser` | Namespaced | User, permissions and generated Secret |
 
 The platform team creates these resources. A resource may reference others in its
-own namespace, or cluster-wide ones that allow its namespace. A
+own namespace, or cluster-wide ones that allow its namespace. Without
+`allowedNamespaces`, a cluster-wide resource allows no namespace. A
 `ClusterDatabase` can only reference a `ClusterDatabaseServer`.
 
 `Database` applies to PostgreSQL, MySQL and MongoDB. Redis and OpenSearch users
@@ -50,7 +52,7 @@ records the name and says so in its status.
 
 ### Permissions
 
-- **Presets**, granted per database: `readOnly`, `readWrite`, `owner`. A user can
+- **Presets**, granted per database: `ReadOnly`, `ReadWrite`, `Owner`. A user can
   have several grants.
 - **Engine block**, for native permissions: PostgreSQL schema and table grants,
   MongoDB roles, Redis ACL rules, OpenSearch index and cluster permissions.
@@ -100,11 +102,13 @@ reports failures. It never falls back to a weaker method on its own.
   identity belong to the platform team, and the application generates its token.
 
 The server's certificate and hostname are always verified, with a configurable
-CA. Turning this off requires an explicit `insecure` setting, which shows a
+CA. Turning this off requires an explicit `insecure` setting: `SkipVerify` keeps
+TLS without verification, and `DisableTLS` removes it. Either one shows a
 permanent warning in the status.
 
 The operator's own admin access uses the same methods and references an existing
-Secret where one is needed. Each engine documents a least-privilege admin role.
+Secret where one is needed. Secrets for cluster-wide servers are read from the
+operator's namespace. Each engine documents a least-privilege admin role.
 
 ## Certificates
 

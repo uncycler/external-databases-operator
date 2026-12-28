@@ -4,6 +4,22 @@ metadata:
   labels:
     app.kubernetes.io/name: external-databases-operator
     app.kubernetes.io/managed-by: kustomize
-  name: databaseuser-sample
+  name: shop-api-sample
 spec:
-  # TODO(user): Add fields here
+  serverRef:
+    name: postgres-sample
+  authMethod: MTLS
+  grants:
+    - databaseRef:
+        name: shop-sample
+      access: ReadWrite
+  postgresql:
+    grants:
+      - databaseRef:
+          name: shop-sample
+        schema: app
+        objectType: Function
+        privileges:
+          - EXECUTE
+  secret:
+    name: shop-api-postgres

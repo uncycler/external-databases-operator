@@ -54,7 +54,16 @@ var _ = Describe("ClusterDatabaseServer Controller", func() {
 						Name:      resourceName,
 						Namespace: resourceNamespace,
 					},
-					// TODO(user): Specify other spec details if needed.
+					Spec: externaldatabasesv1alpha1.ClusterDatabaseServerSpec{DatabaseServerSpec: externaldatabasesv1alpha1.DatabaseServerSpec{
+						Engine:    externaldatabasesv1alpha1.EnginePostgreSQL,
+						Endpoints: []externaldatabasesv1alpha1.Endpoint{{Host: "pg.example.com"}},
+						Admin: externaldatabasesv1alpha1.AdminAccess{
+							Username:   "operator",
+							AuthMethod: externaldatabasesv1alpha1.AuthMethodPassword,
+							SecretRef:  externaldatabasesv1alpha1.SecretReference{Name: "admin"},
+						},
+						AuthMethods: []externaldatabasesv1alpha1.AuthMethod{externaldatabasesv1alpha1.AuthMethodPassword},
+					}},
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}

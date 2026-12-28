@@ -54,7 +54,9 @@ var _ = Describe("ClusterDatabase Controller", func() {
 						Name:      resourceName,
 						Namespace: resourceNamespace,
 					},
-					// TODO(user): Specify other spec details if needed.
+					Spec: externaldatabasesv1alpha1.ClusterDatabaseSpec{
+						ServerRef: externaldatabasesv1alpha1.ClusterServerReference{Name: "pg"},
+					},
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}

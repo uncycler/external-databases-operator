@@ -21,38 +21,130 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
+// PostgreSQLExtension is an extension installed in a database.
+type PostgreSQLExtension struct {
+	// name of the extension.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Name string `json:"name"`
 
-// DatabaseSpec defines the desired state of Database
-type DatabaseSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
-
-	// foo is an example field of Database. Edit database_types.go to remove/update
+	// version to install. Defaults to the server's default version.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
 	// +optional
-	Foo *string `json:"foo,omitempty"`
+	Version string `json:"version,omitempty"`
+
+	// schema to install the extension in.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Schema string `json:"schema,omitempty"`
 }
 
-// DatabaseStatus defines the observed state of Database.
+// PostgreSQLDatabase holds settings that only apply to PostgreSQL.
+type PostgreSQLDatabase struct {
+	// ownerRole is the role without login that owns the database and the objects of removed users.
+	// Defaults to a name derived from the database name.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_][A-Za-z0-9_-]*$`
+	// +kubebuilder:validation:XValidation:rule="!self.startsWith('pg_') && !(self in ['public', 'none'])",message="ownerRole is reserved by PostgreSQL"
+	// +optional
+	OwnerRole string `json:"ownerRole,omitempty"`
+
+	// encoding of the database, such as UTF8.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Encoding string `json:"encoding,omitempty"`
+
+	// collate is the collation order (LC_COLLATE).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Collate string `json:"collate,omitempty"`
+
+	// ctype is the character classification (LC_CTYPE).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	CType string `json:"ctype,omitempty"`
+
+	// schemas to create. Removing one from the list does not drop it.
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=63
+	// +kubebuilder:validation:XValidation:rule="self.all(s, !s.startsWith('pg_'))",message="schema names starting with pg_ are reserved by PostgreSQL"
+	// +listType=set
+	// +optional
+	Schemas []string `json:"schemas,omitempty"`
+
+	// extensions to install. Removing one from the list does not uninstall it.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Extensions []PostgreSQLExtension `json:"extensions,omitempty"`
+}
+
+// DatabaseParameters holds the settings shared by Database and ClusterDatabase.
+// +kubebuilder:validation:XValidation:rule="has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name == oldSelf.name)",message="name is immutable"
+// +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.encoding) ? self.postgresql.encoding : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.encoding) ? oldSelf.postgresql.encoding : "")`,message="encoding is immutable"
+// +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.collate) ? self.postgresql.collate : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.collate) ? oldSelf.postgresql.collate : "")`,message="collate is immutable"
+// +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.ctype) ? self.postgresql.ctype : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.ctype) ? oldSelf.postgresql.ctype : "")`,message="ctype is immutable"
+type DatabaseParameters struct {
+	// name of the database on the server. Defaults to the name of the resource.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_][A-Za-z0-9_-]*$`
+	// +optional
+	Name string `json:"name,omitempty"`
+
+	// deletionPolicy decides whether the database and its data are dropped with the resource.
+	// +kubebuilder:default=Retain
+	// +optional
+	DeletionPolicy DeletionPolicy `json:"deletionPolicy,omitempty"`
+
+	// adoptionPolicy decides what happens when the database already exists.
+	// +kubebuilder:default=Refuse
+	// +optional
+	AdoptionPolicy AdoptionPolicy `json:"adoptionPolicy,omitempty"`
+
+	// postgresql holds settings that only apply to PostgreSQL.
+	// +optional
+	PostgreSQL *PostgreSQLDatabase `json:"postgresql,omitempty"`
+}
+
+// DatabaseSpec defines a logical database.
+type DatabaseSpec struct {
+	// serverRef is the server that holds the database.
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="serverRef is immutable"
+	// +required
+	ServerRef ServerReference `json:"serverRef"`
+
+	DatabaseParameters `json:",inline"`
+}
+
+// DatabaseStatus defines the observed state of a database.
 type DatabaseStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// observedGeneration is the generation last handled by the operator.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
+	// databaseName is the name of the database on the server.
+	// +optional
+	DatabaseName string `json:"databaseName,omitempty"`
 
-	// conditions represent the current state of the Database resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// ownerRole is the role that owns the database, on engines that have one.
+	// +optional
+	OwnerRole string `json:"ownerRole,omitempty"`
+
+	// ownership records whether the operator created or adopted the database.
+	// +optional
+	Ownership Ownership `json:"ownership,omitempty"`
+
+	// conditions of the database.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -61,8 +153,13 @@ type DatabaseStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:validation:XValidation:rule="!((has(self.spec.name) ? self.spec.name : self.metadata.name) in ['postgres', 'template0', 'template1'])",message="system databases cannot be managed"
+// +kubebuilder:printcolumn:name="Server",type=string,JSONPath=`.spec.serverRef.name`
+// +kubebuilder:printcolumn:name="Database",type=string,JSONPath=`.status.databaseName`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// Database is the Schema for the databases API
+// Database is a logical database usable from its own namespace.
 type Database struct {
 	metav1.TypeMeta `json:",inline"`
 

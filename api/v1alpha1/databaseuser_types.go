@@ -21,38 +21,246 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
+// AccessLevel is a permission preset that works the same way on every engine with databases.
+// +kubebuilder:validation:Enum=ReadOnly;ReadWrite;Owner
+type AccessLevel string
 
-// DatabaseUserSpec defines the desired state of DatabaseUser
-type DatabaseUserSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
+const (
+	// AccessReadOnly reads all data.
+	AccessReadOnly AccessLevel = "ReadOnly"
+	// AccessReadWrite reads and changes all data, but not the schema.
+	AccessReadWrite AccessLevel = "ReadWrite"
+	// AccessOwner has full control, including the schema.
+	AccessOwner AccessLevel = "Owner"
+)
 
-	// foo is an example field of DatabaseUser. Edit databaseuser_types.go to remove/update
+// DatabaseGrant gives a user a permission preset on one database.
+type DatabaseGrant struct {
+	// databaseRef is the database to grant access to. It must be on the user's server.
+	// +required
+	DatabaseRef DatabaseReference `json:"databaseRef"`
+
+	// access is the permission preset.
+	// +required
+	Access AccessLevel `json:"access"`
+}
+
+// PostgreSQLObjectType is a kind of object that privileges apply to.
+// +kubebuilder:validation:Enum=Schema;Table;Sequence;Function
+type PostgreSQLObjectType string
+
+const (
+	PostgreSQLObjectSchema   PostgreSQLObjectType = "Schema"
+	PostgreSQLObjectTable    PostgreSQLObjectType = "Table"
+	PostgreSQLObjectSequence PostgreSQLObjectType = "Sequence"
+	PostgreSQLObjectFunction PostgreSQLObjectType = "Function"
+)
+
+// PostgreSQLPrivilege is a native PostgreSQL privilege.
+// +kubebuilder:validation:Enum=SELECT;INSERT;UPDATE;DELETE;TRUNCATE;REFERENCES;TRIGGER;USAGE;CREATE;EXECUTE
+type PostgreSQLPrivilege string
+
+// PostgreSQLGrant gives native privileges on objects of one schema.
+// +kubebuilder:validation:XValidation:rule="self.objectType != 'Schema' || !has(self.objects)",message="objects cannot be set when objectType is Schema"
+// +kubebuilder:validation:XValidation:rule="self.privileges.all(p, p in {'Schema': ['USAGE', 'CREATE'], 'Table': ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'], 'Sequence': ['USAGE', 'SELECT', 'UPDATE'], 'Function': ['EXECUTE']}[self.objectType])",message="a privilege does not apply to this objectType"
+type PostgreSQLGrant struct {
+	// databaseRef is the database that holds the schema. It must be on the user's server.
+	// +required
+	DatabaseRef DatabaseReference `json:"databaseRef"`
+
+	// schema that the privileges apply to, or that holds the objects.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Schema string `json:"schema"`
+
+	// objectType that the privileges apply to.
+	// +required
+	ObjectType PostgreSQLObjectType `json:"objectType"`
+
+	// objects to grant privileges on. When unset, the grant covers every object of this type in
+	// the schema, including future ones.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=128
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=256
+	// +listType=set
 	// +optional
-	Foo *string `json:"foo,omitempty"`
+	Objects []string `json:"objects,omitempty"`
+
+	// privileges to grant.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=10
+	// +listType=set
+	// +required
+	Privileges []PostgreSQLPrivilege `json:"privileges"`
+}
+
+// PostgreSQLUser holds native PostgreSQL permissions.
+type PostgreSQLUser struct {
+	// grants of native privileges, added to the presets in spec.grants.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Grants []PostgreSQLGrant `json:"grants,omitempty"`
+
+	// memberOf lists existing roles the user becomes a member of.
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=63
+	// +listType=set
+	// +optional
+	MemberOf []string `json:"memberOf,omitempty"`
+}
+
+// UserCertificate configures client certificates for MTLS.
+type UserCertificate struct {
+	// lifetime of each certificate. It is renewed after two thirds of it.
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:Format=duration
+	// +kubebuilder:validation:XValidation:rule="self >= duration('1h') && self <= duration('2160h')",message="lifetime must be between 1h and 2160h (90 days)"
+	// +kubebuilder:default="2160h"
+	// +optional
+	Lifetime *metav1.Duration `json:"lifetime,omitempty"`
+}
+
+// PasswordRotation configures scheduled password changes.
+type PasswordRotation struct {
+	// interval between password changes.
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:Format=duration
+	// +kubebuilder:validation:XValidation:rule="self >= duration('1h')",message="interval must be at least 1h"
+	// +required
+	Interval metav1.Duration `json:"interval"`
+}
+
+// SecretFormat is an additional encoding of the client certificate and key.
+// +kubebuilder:validation:Enum=CombinedPEM;PKCS12
+type SecretFormat string
+
+const (
+	// SecretFormatCombinedPEM adds the certificate and key in a single PEM file.
+	SecretFormatCombinedPEM SecretFormat = "CombinedPEM"
+	// SecretFormatPKCS12 adds a PKCS#12 keystore and its password.
+	SecretFormatPKCS12 SecretFormat = "PKCS12"
+)
+
+// CredentialsSecret configures the generated Secret.
+type CredentialsSecret struct {
+	// name of the Secret. Defaults to the name of the DatabaseUser.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +optional
+	Name string `json:"name,omitempty"`
+
+	// formats to add for clients that cannot read tls.crt and tls.key. Only used with MTLS.
+	// +kubebuilder:validation:MaxItems=2
+	// +listType=set
+	// +optional
+	Formats []SecretFormat `json:"formats,omitempty"`
+
+	// templates adds keys to the Secret. Each value is a Go template that can use the standard keys.
+	// +kubebuilder:validation:MaxProperties=32
+	// +kubebuilder:validation:XValidation:rule="self.all(k, size(k) <= 253 && k.matches('^[-._a-zA-Z0-9]+$'))",message="template names must be valid Secret keys"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, !(k in ['type', 'host', 'port', 'username', 'password', 'database', 'uri', 'ca.crt', 'tls.crt', 'tls.key']))",message="templates cannot replace standard keys"
+	// +optional
+	Templates map[string]string `json:"templates,omitempty"`
+}
+
+// DatabaseUserSpec defines a user, its permissions and its credentials.
+type DatabaseUserSpec struct {
+	// serverRef is the server that holds the user.
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="serverRef is immutable"
+	// +required
+	ServerRef ServerReference `json:"serverRef"`
+
+	// username on the server. Defaults to <namespace>-<name>, shortened with a hash when it is too
+	// long. Changing it replaces the user on the server, which invalidates earlier certificates.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_][A-Za-z0-9_-]*$`
+	// +kubebuilder:validation:XValidation:rule="!self.startsWith('pg_') && !(self in ['public', 'none'])",message="username is reserved by PostgreSQL"
+	// +optional
+	Username string `json:"username,omitempty"`
+
+	// allowSharedUsername accepts a username that a DatabaseUser on another server already uses
+	// with MTLS. Each certificate is then valid on both servers.
+	// +optional
+	AllowSharedUsername bool `json:"allowSharedUsername,omitempty"`
+
+	// authMethod must be one of the server's authMethods. Defaults to the first one.
+	// +optional
+	AuthMethod AuthMethod `json:"authMethod,omitempty"`
+
+	// certificate configures client certificates. Only used with MTLS.
+	// +optional
+	Certificate *UserCertificate `json:"certificate,omitempty"`
+
+	// passwordRotation changes the password on a schedule. Only used with Password.
+	// +optional
+	PasswordRotation *PasswordRotation `json:"passwordRotation,omitempty"`
+
+	// grants of permission presets. The first one sets the database in the credentials Secret.
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:XValidation:rule="self.all(a, self.exists_one(b, b.databaseRef.name == a.databaseRef.name && b.databaseRef.kind == a.databaseRef.kind))",message="each database can only be granted once"
+	// +listType=atomic
+	// +optional
+	Grants []DatabaseGrant `json:"grants,omitempty"`
+
+	// postgresql holds native PostgreSQL permissions.
+	// +optional
+	PostgreSQL *PostgreSQLUser `json:"postgresql,omitempty"`
+
+	// secret configures the generated Secret.
+	// +optional
+	Secret *CredentialsSecret `json:"secret,omitempty"`
+
+	// deletionPolicy decides whether the user is removed from the server with the resource.
+	// +kubebuilder:default=Delete
+	// +optional
+	DeletionPolicy DeletionPolicy `json:"deletionPolicy,omitempty"`
+
+	// adoptionPolicy decides what happens when the user already exists. Adopting a user replaces
+	// its credentials and permissions.
+	// +kubebuilder:default=Refuse
+	// +optional
+	AdoptionPolicy AdoptionPolicy `json:"adoptionPolicy,omitempty"`
 }
 
 // DatabaseUserStatus defines the observed state of DatabaseUser.
 type DatabaseUserStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// observedGeneration is the generation last handled by the operator.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
+	// username on the server.
+	// +optional
+	Username string `json:"username,omitempty"`
 
-	// conditions represent the current state of the DatabaseUser resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// authMethod in use.
+	// +optional
+	AuthMethod AuthMethod `json:"authMethod,omitempty"`
+
+	// secretName is the Secret that holds the credentials.
+	// +optional
+	SecretName string `json:"secretName,omitempty"`
+
+	// ownership records whether the operator created or adopted the user.
+	// +optional
+	Ownership Ownership `json:"ownership,omitempty"`
+
+	// certificateExpiresAt is when the current client certificate expires.
+	// +optional
+	CertificateExpiresAt *metav1.Time `json:"certificateExpiresAt,omitempty"`
+
+	// passwordChangedAt is when the password was last changed.
+	// +optional
+	PasswordChangedAt *metav1.Time `json:"passwordChangedAt,omitempty"`
+
+	// conditions of the user.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -61,8 +269,14 @@ type DatabaseUserStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Server",type=string,JSONPath=`.spec.serverRef.name`
+// +kubebuilder:printcolumn:name="Username",type=string,JSONPath=`.status.username`
+// +kubebuilder:printcolumn:name="Auth",type=string,JSONPath=`.status.authMethod`
+// +kubebuilder:printcolumn:name="Secret",type=string,JSONPath=`.status.secretName`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// DatabaseUser is the Schema for the databaseusers API
+// DatabaseUser is a user on a server, with a Secret holding its credentials.
 type DatabaseUser struct {
 	metav1.TypeMeta `json:",inline"`
 

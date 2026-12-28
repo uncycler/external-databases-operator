@@ -21,38 +21,156 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
-// NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
+// Endpoint is a network address of a server.
+type Endpoint struct {
+	// host is a DNS name or IP address. The server's certificate must be valid for it.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._:-]+$`
+	// +required
+	Host string `json:"host"`
 
-// DatabaseServerSpec defines the desired state of DatabaseServer
-type DatabaseServerSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
-
-	// foo is an example field of DatabaseServer. Edit databaseserver_types.go to remove/update
+	// port defaults to the engine's standard port.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
 	// +optional
-	Foo *string `json:"foo,omitempty"`
+	Port *int32 `json:"port,omitempty"`
 }
 
-// DatabaseServerStatus defines the observed state of DatabaseServer.
+// InsecureMode names a transport protection that is turned off.
+// +kubebuilder:validation:Enum=SkipVerify;DisableTLS
+type InsecureMode string
+
+const (
+	// InsecureSkipVerify uses TLS without verifying the server's certificate.
+	InsecureSkipVerify InsecureMode = "SkipVerify"
+	// InsecureDisableTLS sends everything, including passwords, in clear text.
+	InsecureDisableTLS InsecureMode = "DisableTLS"
+)
+
+// CAReference points to a CA certificate in PEM format. It is read from the resource's own
+// namespace, or from the operator's namespace when the resource is cluster-wide.
+type CAReference struct {
+	// kind of the object holding the certificate.
+	// +kubebuilder:validation:Enum=Secret;ConfigMap
+	// +kubebuilder:default=Secret
+	// +optional
+	Kind string `json:"kind,omitempty"`
+
+	// name of the object.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name"`
+
+	// key holding the certificate.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:default=ca.crt
+	// +optional
+	Key string `json:"key,omitempty"`
+}
+
+// ServerTLS configures how the server is verified.
+// +kubebuilder:validation:XValidation:rule="!(has(self.caRef) && has(self.insecure))",message="caRef has no effect when insecure is set"
+type ServerTLS struct {
+	// caRef is the CA that signed the server's certificate. Defaults to the system's trusted CAs.
+	// +optional
+	CARef *CAReference `json:"caRef,omitempty"`
+
+	// insecure turns off transport protection. Leave it unset to require TLS and verify the
+	// server's certificate and hostname.
+	// +optional
+	Insecure InsecureMode `json:"insecure,omitempty"`
+}
+
+// AdminAccess is how the operator itself logs in to the server.
+type AdminAccess struct {
+	// username of the admin account. No DatabaseUser may use this name with MTLS.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Username string `json:"username"`
+
+	// authMethod used by the admin account.
+	// +required
+	AuthMethod AuthMethod `json:"authMethod"`
+
+	// secretRef holds the credentials: the key password for Password, or tls.crt and tls.key for MTLS.
+	// +required
+	SecretRef SecretReference `json:"secretRef"`
+}
+
+// PostgreSQLServer holds settings that only apply to PostgreSQL.
+type PostgreSQLServer struct {
+	// maintenanceDatabase is the database the operator connects to for server-wide operations.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:default=postgres
+	// +optional
+	MaintenanceDatabase string `json:"maintenanceDatabase,omitempty"`
+}
+
+// DatabaseServerSpec defines a database server that the operator connects to but does not run.
+// +kubebuilder:validation:XValidation:rule="self.engine != 'PostgreSQL' || size(self.endpoints) == 1",message="PostgreSQL accepts exactly one endpoint"
+// +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure != 'DisableTLS' || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="MTLS cannot be used when TLS is disabled"
+type DatabaseServerSpec struct {
+	// engine run by the server.
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="engine is immutable"
+	// +required
+	Engine Engine `json:"engine"`
+
+	// endpoints of the server.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +required
+	Endpoints []Endpoint `json:"endpoints"`
+
+	// tls configures how the server is verified. By default TLS is required and the certificate
+	// and hostname are checked against the system's trusted CAs.
+	// +optional
+	TLS *ServerTLS `json:"tls,omitempty"`
+
+	// admin is how the operator logs in to the server.
+	// +required
+	Admin AdminAccess `json:"admin"`
+
+	// authMethods lists the methods users may authenticate with, in order of preference.
+	// Users get the first one unless they select another. The operator never falls back to a
+	// later method by itself.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:XValidation:rule="self.all(m, self.exists_one(n, n == m))",message="authMethods must not contain duplicates"
+	// +listType=atomic
+	// +required
+	AuthMethods []AuthMethod `json:"authMethods"`
+
+	// resyncInterval is how often the server is checked for manual changes.
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MaxLength=32
+	// +kubebuilder:validation:Format=duration
+	// +kubebuilder:validation:XValidation:rule="self >= duration('1m')",message="resyncInterval must be at least 1m"
+	// +kubebuilder:default="10m"
+	// +optional
+	ResyncInterval *metav1.Duration `json:"resyncInterval,omitempty"`
+
+	// postgresql holds settings that only apply to PostgreSQL.
+	// +optional
+	PostgreSQL *PostgreSQLServer `json:"postgresql,omitempty"`
+}
+
+// DatabaseServerStatus defines the observed state of a server.
 type DatabaseServerStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
+	// observedGeneration is the generation last handled by the operator.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
+	// serverVersion reported by the server.
+	// +optional
+	ServerVersion string `json:"serverVersion,omitempty"`
 
-	// conditions represent the current state of the DatabaseServer resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// conditions of the server.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -61,8 +179,13 @@ type DatabaseServerStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Engine",type=string,JSONPath=`.spec.engine`
+// +kubebuilder:printcolumn:name="Host",type=string,JSONPath=`.spec.endpoints[0].host`
+// +kubebuilder:printcolumn:name="Version",type=string,JSONPath=`.status.serverVersion`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// DatabaseServer is the Schema for the databaseservers API
+// DatabaseServer is a database server usable from its own namespace.
 type DatabaseServer struct {
 	metav1.TypeMeta `json:",inline"`
 

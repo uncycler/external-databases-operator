@@ -14,10 +14,30 @@ spec:
     singular: databaseuser
   scope: Namespaced
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.serverRef.name
+      name: Server
+      type: string
+    - jsonPath: .status.username
+      name: Username
+      type: string
+    - jsonPath: .status.authMethod
+      name: Auth
+      type: string
+    - jsonPath: .status.secretName
+      name: Secret
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: DatabaseUser is the Schema for the databaseusers API
+        description: DatabaseUser is a user on a server, with a Secret holding its
+          credentials.
         properties:
           apiVersion:
             description: |-
@@ -39,25 +59,303 @@ spec:
           spec:
             description: spec defines the desired state of DatabaseUser
             properties:
-              foo:
-                description: foo is an example field of DatabaseUser. Edit databaseuser_types.go
-                  to remove/update
+              adoptionPolicy:
+                default: Refuse
+                description: |-
+                  adoptionPolicy decides what happens when the user already exists. Adopting a user replaces
+                  its credentials and permissions.
+                enum:
+                - Refuse
+                - Adopt
                 type: string
+              allowSharedUsername:
+                description: |-
+                  allowSharedUsername accepts a username that a DatabaseUser on another server already uses
+                  with MTLS. Each certificate is then valid on both servers.
+                type: boolean
+              authMethod:
+                description: authMethod must be one of the server's authMethods. Defaults
+                  to the first one.
+                enum:
+                - MTLS
+                - Password
+                type: string
+              certificate:
+                description: certificate configures client certificates. Only used
+                  with MTLS.
+                properties:
+                  lifetime:
+                    default: 2160h
+                    description: lifetime of each certificate. It is renewed after
+                      two thirds of it.
+                    format: duration
+                    maxLength: 32
+                    type: string
+                    x-kubernetes-validations:
+                    - message: lifetime must be between 1h and 2160h (90 days)
+                      rule: self >= duration('1h') && self <= duration('2160h')
+                type: object
+              deletionPolicy:
+                default: Delete
+                description: deletionPolicy decides whether the user is removed from
+                  the server with the resource.
+                enum:
+                - Retain
+                - Delete
+                type: string
+              grants:
+                description: grants of permission presets. The first one sets the
+                  database in the credentials Secret.
+                items:
+                  description: DatabaseGrant gives a user a permission preset on one
+                    database.
+                  properties:
+                    access:
+                      description: access is the permission preset.
+                      enum:
+                      - ReadOnly
+                      - ReadWrite
+                      - Owner
+                      type: string
+                    databaseRef:
+                      description: databaseRef is the database to grant access to.
+                        It must be on the user's server.
+                      properties:
+                        kind:
+                          default: Database
+                          description: kind of the database.
+                          enum:
+                          - Database
+                          - ClusterDatabase
+                          type: string
+                        name:
+                          description: name of the database resource, not of the database
+                            on the server.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - access
+                  - databaseRef
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-type: atomic
+                x-kubernetes-validations:
+                - message: each database can only be granted once
+                  rule: self.all(a, self.exists_one(b, b.databaseRef.name == a.databaseRef.name
+                    && b.databaseRef.kind == a.databaseRef.kind))
+              passwordRotation:
+                description: passwordRotation changes the password on a schedule.
+                  Only used with Password.
+                properties:
+                  interval:
+                    description: interval between password changes.
+                    format: duration
+                    maxLength: 32
+                    type: string
+                    x-kubernetes-validations:
+                    - message: interval must be at least 1h
+                      rule: self >= duration('1h')
+                required:
+                - interval
+                type: object
+              postgresql:
+                description: postgresql holds native PostgreSQL permissions.
+                properties:
+                  grants:
+                    description: grants of native privileges, added to the presets
+                      in spec.grants.
+                    items:
+                      description: PostgreSQLGrant gives native privileges on objects
+                        of one schema.
+                      properties:
+                        databaseRef:
+                          description: databaseRef is the database that holds the
+                            schema. It must be on the user's server.
+                          properties:
+                            kind:
+                              default: Database
+                              description: kind of the database.
+                              enum:
+                              - Database
+                              - ClusterDatabase
+                              type: string
+                            name:
+                              description: name of the database resource, not of the
+                                database on the server.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        objectType:
+                          description: objectType that the privileges apply to.
+                          enum:
+                          - Schema
+                          - Table
+                          - Sequence
+                          - Function
+                          type: string
+                        objects:
+                          description: |-
+                            objects to grant privileges on. When unset, the grant covers every object of this type in
+                            the schema, including future ones.
+                          items:
+                            maxLength: 256
+                            minLength: 1
+                            type: string
+                          maxItems: 128
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        privileges:
+                          description: privileges to grant.
+                          items:
+                            description: PostgreSQLPrivilege is a native PostgreSQL
+                              privilege.
+                            enum:
+                            - SELECT
+                            - INSERT
+                            - UPDATE
+                            - DELETE
+                            - TRUNCATE
+                            - REFERENCES
+                            - TRIGGER
+                            - USAGE
+                            - CREATE
+                            - EXECUTE
+                            type: string
+                          maxItems: 10
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        schema:
+                          description: schema that the privileges apply to, or that
+                            holds the objects.
+                          maxLength: 63
+                          minLength: 1
+                          type: string
+                      required:
+                      - databaseRef
+                      - objectType
+                      - privileges
+                      - schema
+                      type: object
+                      x-kubernetes-validations:
+                      - message: objects cannot be set when objectType is Schema
+                        rule: self.objectType != 'Schema' || !has(self.objects)
+                      - message: a privilege does not apply to this objectType
+                        rule: 'self.privileges.all(p, p in {''Schema'': [''USAGE'',
+                          ''CREATE''], ''Table'': [''SELECT'', ''INSERT'', ''UPDATE'',
+                          ''DELETE'', ''TRUNCATE'', ''REFERENCES'', ''TRIGGER''],
+                          ''Sequence'': [''USAGE'', ''SELECT'', ''UPDATE''], ''Function'':
+                          [''EXECUTE'']}[self.objectType])'
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  memberOf:
+                    description: memberOf lists existing roles the user becomes a
+                      member of.
+                    items:
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
+              secret:
+                description: secret configures the generated Secret.
+                properties:
+                  formats:
+                    description: formats to add for clients that cannot read tls.crt
+                      and tls.key. Only used with MTLS.
+                    items:
+                      description: SecretFormat is an additional encoding of the client
+                        certificate and key.
+                      enum:
+                      - CombinedPEM
+                      - PKCS12
+                      type: string
+                    maxItems: 2
+                    type: array
+                    x-kubernetes-list-type: set
+                  name:
+                    description: name of the Secret. Defaults to the name of the DatabaseUser.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  templates:
+                    additionalProperties:
+                      type: string
+                    description: templates adds keys to the Secret. Each value is
+                      a Go template that can use the standard keys.
+                    maxProperties: 32
+                    type: object
+                    x-kubernetes-validations:
+                    - message: template names must be valid Secret keys
+                      rule: self.all(k, size(k) <= 253 && k.matches('^[-._a-zA-Z0-9]+$'))
+                    - message: templates cannot replace standard keys
+                      rule: self.all(k, !(k in ['type', 'host', 'port', 'username',
+                        'password', 'database', 'uri', 'ca.crt', 'tls.crt', 'tls.key']))
+                type: object
+              serverRef:
+                description: serverRef is the server that holds the user.
+                properties:
+                  kind:
+                    default: DatabaseServer
+                    description: kind of the server.
+                    enum:
+                    - DatabaseServer
+                    - ClusterDatabaseServer
+                    type: string
+                  name:
+                    description: name of the server.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: serverRef is immutable
+                  rule: self == oldSelf
+              username:
+                description: |-
+                  username on the server. Defaults to <namespace>-<name>, shortened with a hash when it is too
+                  long. Changing it replaces the user on the server, which invalidates earlier certificates.
+                maxLength: 63
+                minLength: 1
+                pattern: ^[A-Za-z0-9_][A-Za-z0-9_-]*$
+                type: string
+                x-kubernetes-validations:
+                - message: username is reserved by PostgreSQL
+                  rule: '!self.startsWith(''pg_'') && !(self in [''public'', ''none''])'
+            required:
+            - serverRef
             type: object
           status:
             description: status defines the observed state of DatabaseUser
             properties:
+              authMethod:
+                description: authMethod in use.
+                enum:
+                - MTLS
+                - Password
+                type: string
+              certificateExpiresAt:
+                description: certificateExpiresAt is when the current client certificate
+                  expires.
+                format: date-time
+                type: string
               conditions:
-                description: |-
-                  conditions represent the current state of the DatabaseUser resource.
-                  Each condition has a unique type and reflects the status of a specific aspect of the resource.
-
-                  Standard condition types include:
-                  - "Available": the resource is fully functional
-                  - "Progressing": the resource is being created or updated
-                  - "Degraded": the resource failed to reach or maintain its desired state
-
-                  The status of each condition is one of True, False, or Unknown.
+                description: conditions of the user.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -116,6 +414,28 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              observedGeneration:
+                description: observedGeneration is the generation last handled by
+                  the operator.
+                format: int64
+                type: integer
+              ownership:
+                description: ownership records whether the operator created or adopted
+                  the user.
+                enum:
+                - Created
+                - Adopted
+                type: string
+              passwordChangedAt:
+                description: passwordChangedAt is when the password was last changed.
+                format: date-time
+                type: string
+              secretName:
+                description: secretName is the Secret that holds the credentials.
+                type: string
+              username:
+                description: username on the server.
+                type: string
             type: object
         required:
         - spec

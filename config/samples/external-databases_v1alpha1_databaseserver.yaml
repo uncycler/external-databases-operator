@@ -4,6 +4,23 @@ metadata:
   labels:
     app.kubernetes.io/name: external-databases-operator
     app.kubernetes.io/managed-by: kustomize
-  name: databaseserver-sample
+  name: postgres-sample
 spec:
-  # TODO(user): Add fields here
+  engine: PostgreSQL
+  endpoints:
+    - host: postgres.example.com
+      port: 5432
+  tls:
+    caRef:
+      kind: ConfigMap
+      name: postgres-server-ca
+  admin:
+    username: external_databases_operator
+    authMethod: Password
+    # Must contain the key "password".
+    secretRef:
+      name: postgres-admin
+  # Users get the first method unless they select another one.
+  authMethods:
+    - MTLS
+    - Password

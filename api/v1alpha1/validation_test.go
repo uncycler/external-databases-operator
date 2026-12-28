@@ -1,0 +1,341 @@
+/*
+Copyright 2026 The external-databases-operator Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package v1alpha1
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/yaml"
+)
+
+const (
+	namePrefix = "test-"
+	shopName   = "shop"
+	otherName  = "other"
+)
+
+var (
+	ctx       = context.Background()
+	testEnv   *envtest.Environment
+	k8sClient client.Client
+)
+
+func TestAPIValidation(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "API Validation Suite")
+}
+
+var _ = BeforeSuite(func() {
+	testEnv = &envtest.Environment{
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
+		ErrorIfCRDPathMissing: true,
+	}
+	// Lets the suite run from an IDE, without the variable set by the Makefile.
+	if dirs, _ := filepath.Glob(filepath.Join("..", "..", "bin", "k8s", "*")); len(dirs) > 0 {
+		testEnv.BinaryAssetsDirectory = dirs[0]
+	}
+	cfg, err := testEnv.Start()
+	Expect(err).NotTo(HaveOccurred())
+
+	scheme := runtime.NewScheme()
+	Expect(AddToScheme(scheme)).To(Succeed())
+	k8sClient, err = client.New(cfg, client.Options{Scheme: scheme})
+	Expect(err).NotTo(HaveOccurred())
+})
+
+var _ = AfterSuite(func() {
+	Expect(testEnv.Stop()).To(Succeed())
+})
+
+func meta() metav1.ObjectMeta {
+	return metav1.ObjectMeta{GenerateName: namePrefix, Namespace: "default"}
+}
+
+func newServer(mutate func(*DatabaseServerSpec)) *DatabaseServer {
+	s := &DatabaseServer{ObjectMeta: meta(), Spec: DatabaseServerSpec{
+		Engine:    EnginePostgreSQL,
+		Endpoints: []Endpoint{{Host: "pg.example.com"}},
+		Admin: AdminAccess{
+			Username:   "operator",
+			AuthMethod: AuthMethodPassword,
+			SecretRef:  SecretReference{Name: "admin"},
+		},
+		AuthMethods: []AuthMethod{AuthMethodMTLS, AuthMethodPassword},
+	}}
+	mutate(&s.Spec)
+	return s
+}
+
+func newDatabase(mutate func(*Database)) *Database {
+	d := &Database{ObjectMeta: meta(), Spec: DatabaseSpec{ServerRef: ServerReference{Name: "pg"}}}
+	mutate(d)
+	return d
+}
+
+func newUser(mutate func(*DatabaseUserSpec)) *DatabaseUser {
+	u := &DatabaseUser{ObjectMeta: meta(), Spec: DatabaseUserSpec{ServerRef: ServerReference{Name: "pg"}}}
+	mutate(&u.Spec)
+	return u
+}
+
+func grantOn(objectType PostgreSQLObjectType, objects []string, privileges ...PostgreSQLPrivilege) *PostgreSQLUser {
+	return &PostgreSQLUser{Grants: []PostgreSQLGrant{{
+		DatabaseRef: DatabaseReference{Name: shopName},
+		Schema:      "public",
+		ObjectType:  objectType,
+		Objects:     objects,
+		Privileges:  privileges,
+	}}}
+}
+
+// expectCreate checks that obj is accepted, or rejected with a message containing wantErr.
+func expectCreate(obj client.Object, wantErr string) {
+	GinkgoHelper()
+	err := k8sClient.Create(ctx, obj)
+	if wantErr == "" {
+		Expect(err).NotTo(HaveOccurred())
+		return
+	}
+	Expect(err).To(MatchError(ContainSubstring(wantErr)))
+}
+
+var _ = Describe("Samples", func() {
+	It("are accepted by the API server", func() {
+		files, err := filepath.Glob(filepath.Join("..", "..", "config", "samples", "external-databases_*.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(files).To(HaveLen(5))
+		for _, file := range files {
+			raw, err := os.ReadFile(file)
+			Expect(err).NotTo(HaveOccurred())
+			obj := &unstructured.Unstructured{}
+			Expect(yaml.Unmarshal(raw, &obj.Object)).To(Succeed())
+			if !strings.HasPrefix(obj.GetKind(), "Cluster") {
+				obj.SetNamespace("default")
+			}
+			// Strict validation also catches misspelled fields.
+			Expect(k8sClient.Create(ctx, obj, client.FieldValidation("Strict"))).To(Succeed(), file)
+		}
+	})
+})
+
+var _ = Describe("DatabaseServer", func() {
+	It("applies secure defaults", func() {
+		s := newServer(func(s *DatabaseServerSpec) { s.PostgreSQL = &PostgreSQLServer{} })
+		expectCreate(s, "")
+		Expect(s.Spec.ResyncInterval.Duration).To(Equal(10 * time.Minute))
+		Expect(s.Spec.PostgreSQL.MaintenanceDatabase).To(Equal("postgres"))
+		Expect(s.Spec.TLS).To(BeNil())
+	})
+
+	DescribeTable("validation", func(mutate func(*DatabaseServerSpec), wantErr string) {
+		expectCreate(newServer(mutate), wantErr)
+	},
+		Entry("unknown engine", func(s *DatabaseServerSpec) { s.Engine = "Oracle" }, "Unsupported value"),
+		Entry("no endpoint", func(s *DatabaseServerSpec) { s.Endpoints = []Endpoint{} }, "at least 1"),
+		Entry("two PostgreSQL endpoints", func(s *DatabaseServerSpec) {
+			s.Endpoints = []Endpoint{{Host: "a"}, {Host: "b"}}
+		}, "exactly one endpoint"),
+		Entry("URL as host", func(s *DatabaseServerSpec) { s.Endpoints[0].Host = "postgres://pg" }, "should match"),
+		Entry("no auth method", func(s *DatabaseServerSpec) { s.AuthMethods = []AuthMethod{} }, "at least 1"),
+		Entry("duplicate auth methods", func(s *DatabaseServerSpec) {
+			s.AuthMethods = []AuthMethod{AuthMethodPassword, AuthMethodPassword}
+		}, "duplicates"),
+		Entry("resync too frequent", func(s *DatabaseServerSpec) {
+			s.ResyncInterval = &metav1.Duration{Duration: time.Second}
+		}, "at least 1m"),
+		Entry("unverified certificate with MTLS users", func(s *DatabaseServerSpec) {
+			s.TLS = &ServerTLS{Insecure: InsecureSkipVerify}
+		}, ""),
+		Entry("CA with insecure", func(s *DatabaseServerSpec) {
+			s.TLS = &ServerTLS{Insecure: InsecureSkipVerify, CARef: &CAReference{Name: "ca"}}
+		}, "caRef has no effect"),
+		Entry("no TLS with MTLS users", func(s *DatabaseServerSpec) {
+			s.TLS = &ServerTLS{Insecure: InsecureDisableTLS}
+		}, "MTLS cannot be used"),
+		Entry("no TLS with MTLS admin", func(s *DatabaseServerSpec) {
+			s.TLS = &ServerTLS{Insecure: InsecureDisableTLS}
+			s.AuthMethods = []AuthMethod{AuthMethodPassword}
+			s.Admin.AuthMethod = AuthMethodMTLS
+		}, "MTLS cannot be used"),
+		Entry("no TLS with passwords only", func(s *DatabaseServerSpec) {
+			s.TLS = &ServerTLS{Insecure: InsecureDisableTLS}
+			s.AuthMethods = []AuthMethod{AuthMethodPassword}
+		}, ""),
+	)
+})
+
+var _ = Describe("ClusterDatabaseServer", func() {
+	newClusterServer := func(allowed *AllowedNamespaces) *ClusterDatabaseServer {
+		return &ClusterDatabaseServer{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: namePrefix},
+			Spec: ClusterDatabaseServerSpec{
+				DatabaseServerSpec: newServer(func(*DatabaseServerSpec) {}).Spec,
+				AllowedNamespaces:  allowed,
+			},
+		}
+	}
+
+	It("inherits the server validation", func() {
+		s := newClusterServer(nil)
+		s.Spec.TLS = &ServerTLS{Insecure: InsecureDisableTLS}
+		expectCreate(s, "MTLS cannot be used")
+	})
+
+	It("keeps an empty selector, which allows every namespace", func() {
+		s := newClusterServer(&AllowedNamespaces{Selector: &metav1.LabelSelector{}})
+		expectCreate(s, "")
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(s), s)).To(Succeed())
+		Expect(s.Spec.AllowedNamespaces.Selector).NotTo(BeNil())
+	})
+
+	It("rejects an empty allowedNamespaces", func() {
+		expectCreate(newClusterServer(&AllowedNamespaces{}), "set names, selector or both")
+	})
+})
+
+var _ = Describe("Database", func() {
+	It("retains data and refuses existing databases by default", func() {
+		d := newDatabase(func(*Database) {})
+		expectCreate(d, "")
+		Expect(d.Spec.DeletionPolicy).To(Equal(DeletionPolicyRetain))
+		Expect(d.Spec.AdoptionPolicy).To(Equal(AdoptionPolicyRefuse))
+		Expect(d.Spec.ServerRef.Kind).To(Equal("DatabaseServer"))
+	})
+
+	DescribeTable("validation", func(mutate func(*Database), wantErr string) {
+		expectCreate(newDatabase(mutate), wantErr)
+	},
+		Entry("system database in spec.name", func(d *Database) { d.Spec.Name = "postgres" }, "system databases"),
+		Entry("system database as resource name", func(d *Database) { d.Name = "template1" }, "system databases"),
+		Entry("system resource name with a safe spec.name", func(d *Database) {
+			d.Name = "postgres"
+			d.Spec.Name = shopName
+		}, ""),
+		Entry("quote in name", func(d *Database) { d.Spec.Name = `a"b` }, "should match"),
+		Entry("reserved schema", func(d *Database) {
+			d.Spec.PostgreSQL = &PostgreSQLDatabase{Schemas: []string{"pg_app"}}
+		}, "reserved by PostgreSQL"),
+		Entry("reserved owner role", func(d *Database) {
+			d.Spec.PostgreSQL = &PostgreSQLDatabase{OwnerRole: "public"}
+		}, "reserved by PostgreSQL"),
+	)
+
+	DescribeTable("updates", func(mutate func(*Database), wantErr string) {
+		d := newDatabase(func(d *Database) {
+			d.Spec.PostgreSQL = &PostgreSQLDatabase{Encoding: "UTF8"}
+		})
+		expectCreate(d, "")
+		mutate(d)
+		err := k8sClient.Update(ctx, d)
+		if wantErr == "" {
+			Expect(err).NotTo(HaveOccurred())
+			return
+		}
+		Expect(err).To(MatchError(ContainSubstring(wantErr)))
+	},
+		Entry("server", func(d *Database) { d.Spec.ServerRef.Name = otherName }, "serverRef is immutable"),
+		Entry("adding a name", func(d *Database) { d.Spec.Name = otherName }, "name is immutable"),
+		Entry("encoding", func(d *Database) { d.Spec.PostgreSQL.Encoding = "LATIN1" }, "encoding is immutable"),
+		Entry("removing the encoding", func(d *Database) { d.Spec.PostgreSQL = nil }, "encoding is immutable"),
+		Entry("adding a schema", func(d *Database) { d.Spec.PostgreSQL.Schemas = []string{"app"} }, ""),
+		Entry("deletion policy", func(d *Database) { d.Spec.DeletionPolicy = DeletionPolicyDelete }, ""),
+	)
+})
+
+var _ = Describe("ClusterDatabase", func() {
+	It("inherits the database validation", func() {
+		d := &ClusterDatabase{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: namePrefix},
+			Spec:       ClusterDatabaseSpec{ServerRef: ClusterServerReference{Name: "pg"}},
+		}
+		expectCreate(d, "")
+		d.Spec.Name = otherName
+		Expect(k8sClient.Update(ctx, d)).To(MatchError(ContainSubstring("name is immutable")))
+	})
+})
+
+var _ = Describe("DatabaseUser", func() {
+	It("is deleted from the server and never adopted by default", func() {
+		u := newUser(func(u *DatabaseUserSpec) { u.Certificate = &UserCertificate{} })
+		expectCreate(u, "")
+		Expect(u.Spec.DeletionPolicy).To(Equal(DeletionPolicyDelete))
+		Expect(u.Spec.AdoptionPolicy).To(Equal(AdoptionPolicyRefuse))
+		Expect(u.Spec.Certificate.Lifetime.Duration).To(Equal(90 * 24 * time.Hour))
+	})
+
+	It("can change its username but not its server", func() {
+		u := newUser(func(u *DatabaseUserSpec) { u.Username = "app" })
+		expectCreate(u, "")
+		u.Spec.Username = "app2"
+		Expect(k8sClient.Update(ctx, u)).To(Succeed())
+		u.Spec.ServerRef.Kind = "ClusterDatabaseServer"
+		Expect(k8sClient.Update(ctx, u)).To(MatchError(ContainSubstring("serverRef is immutable")))
+	})
+
+	DescribeTable("validation", func(mutate func(*DatabaseUserSpec), wantErr string) {
+		expectCreate(newUser(mutate), wantErr)
+	},
+		Entry("reserved username", func(u *DatabaseUserSpec) { u.Username = "pg_app" }, "reserved by PostgreSQL"),
+		Entry("username too long", func(u *DatabaseUserSpec) { u.Username = strings.Repeat("a", 64) }, "may not be more than 63"),
+		Entry("certificate lifetime over 90 days", func(u *DatabaseUserSpec) {
+			u.Certificate = &UserCertificate{Lifetime: &metav1.Duration{Duration: 2161 * time.Hour}}
+		}, "between 1h and 2160h"),
+		Entry("password rotation too frequent", func(u *DatabaseUserSpec) {
+			u.PasswordRotation = &PasswordRotation{Interval: metav1.Duration{Duration: time.Minute}}
+		}, "at least 1h"),
+		Entry("same database granted twice", func(u *DatabaseUserSpec) {
+			ref := DatabaseReference{Name: shopName}
+			u.Grants = []DatabaseGrant{{ref, AccessReadOnly}, {ref, AccessOwner}}
+		}, "only be granted once"),
+		Entry("same name with different kinds", func(u *DatabaseUserSpec) {
+			u.Grants = []DatabaseGrant{
+				{DatabaseReference{Name: shopName}, AccessReadOnly},
+				{DatabaseReference{Kind: "ClusterDatabase", Name: shopName}, AccessOwner},
+			}
+		}, ""),
+		Entry("valid table grant", func(u *DatabaseUserSpec) {
+			u.PostgreSQL = grantOn(PostgreSQLObjectTable, []string{"orders"}, "SELECT", "INSERT")
+		}, ""),
+		Entry("privilege for another object type", func(u *DatabaseUserSpec) {
+			u.PostgreSQL = grantOn(PostgreSQLObjectTable, nil, "EXECUTE")
+		}, "does not apply to this objectType"),
+		Entry("objects on a schema grant", func(u *DatabaseUserSpec) {
+			u.PostgreSQL = grantOn(PostgreSQLObjectSchema, []string{"orders"}, "USAGE")
+		}, "objects cannot be set"),
+		Entry("valid template", func(u *DatabaseUserSpec) {
+			u.Secret = &CredentialsSecret{Templates: map[string]string{"JDBC_URL": "jdbc:{{ .host }}"}}
+		}, ""),
+		Entry("template replacing a standard key", func(u *DatabaseUserSpec) {
+			u.Secret = &CredentialsSecret{Templates: map[string]string{"password": "x"}}
+		}, "cannot replace standard keys"),
+		Entry("invalid template name", func(u *DatabaseUserSpec) {
+			u.Secret = &CredentialsSecret{Templates: map[string]string{"a/b": "x"}}
+		}, "valid Secret keys"),
+	)
+})

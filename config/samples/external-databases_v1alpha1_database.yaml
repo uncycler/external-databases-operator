@@ -4,6 +4,15 @@ metadata:
   labels:
     app.kubernetes.io/name: external-databases-operator
     app.kubernetes.io/managed-by: kustomize
-  name: database-sample
+  name: shop-sample
 spec:
-  # TODO(user): Add fields here
+  serverRef:
+    name: postgres-sample
+  name: shop
+  deletionPolicy: Retain
+  postgresql:
+    encoding: UTF8
+    schemas:
+      - app
+    extensions:
+      - name: pg_trgm

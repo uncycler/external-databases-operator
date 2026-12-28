@@ -14,10 +14,24 @@ spec:
     singular: clusterdatabase
   scope: Cluster
   versions:
-  - name: v1alpha1
+  - additionalPrinterColumns:
+    - jsonPath: .spec.serverRef.name
+      name: Server
+      type: string
+    - jsonPath: .status.databaseName
+      name: Database
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: ClusterDatabase is the Schema for the clusterdatabases API
+        description: ClusterDatabase is a logical database usable from the namespaces
+          it allows.
         properties:
           apiVersion:
             description: |-
@@ -39,25 +53,207 @@ spec:
           spec:
             description: spec defines the desired state of ClusterDatabase
             properties:
-              foo:
-                description: foo is an example field of ClusterDatabase. Edit clusterdatabase_types.go
-                  to remove/update
+              adoptionPolicy:
+                default: Refuse
+                description: adoptionPolicy decides what happens when the database
+                  already exists.
+                enum:
+                - Refuse
+                - Adopt
                 type: string
+              allowedNamespaces:
+                description: allowedNamespaces may reference this database. No namespace
+                  is allowed when it is unset.
+                properties:
+                  names:
+                    description: names of allowed namespaces.
+                    items:
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    maxItems: 256
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  selector:
+                    description: selector matches namespace labels. An empty selector
+                      allows every namespace.
+                    properties:
+                      matchExpressions:
+                        description: matchExpressions is a list of label selector
+                          requirements. The requirements are ANDed.
+                        items:
+                          description: |-
+                            A label selector requirement is a selector that contains values, a key, and an operator that
+                            relates the key and values.
+                          properties:
+                            key:
+                              description: key is the label key that the selector
+                                applies to.
+                              type: string
+                            operator:
+                              description: |-
+                                operator represents a key's relationship to a set of values.
+                                Valid operators are In, NotIn, Exists and DoesNotExist.
+                              type: string
+                            values:
+                              description: |-
+                                values is an array of string values. If the operator is In or NotIn,
+                                the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                the values array must be empty. This array is replaced during a strategic
+                                merge patch.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          required:
+                          - key
+                          - operator
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                          map is equivalent to an element of matchExpressions, whose key field is "key", the
+                          operator is "In", and the values array contains only "value". The requirements are ANDed.
+                        type: object
+                    type: object
+                    x-kubernetes-map-type: atomic
+                type: object
+                x-kubernetes-validations:
+                - message: set names, selector or both
+                  rule: has(self.names) || has(self.selector)
+              deletionPolicy:
+                default: Retain
+                description: deletionPolicy decides whether the database and its data
+                  are dropped with the resource.
+                enum:
+                - Retain
+                - Delete
+                type: string
+              name:
+                description: name of the database on the server. Defaults to the name
+                  of the resource.
+                maxLength: 63
+                minLength: 1
+                pattern: ^[A-Za-z0-9_][A-Za-z0-9_-]*$
+                type: string
+              postgresql:
+                description: postgresql holds settings that only apply to PostgreSQL.
+                properties:
+                  collate:
+                    description: collate is the collation order (LC_COLLATE).
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  ctype:
+                    description: ctype is the character classification (LC_CTYPE).
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  encoding:
+                    description: encoding of the database, such as UTF8.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  extensions:
+                    description: extensions to install. Removing one from the list
+                      does not uninstall it.
+                    items:
+                      description: PostgreSQLExtension is an extension installed in
+                        a database.
+                      properties:
+                        name:
+                          description: name of the extension.
+                          maxLength: 63
+                          minLength: 1
+                          type: string
+                        schema:
+                          description: schema to install the extension in.
+                          maxLength: 63
+                          minLength: 1
+                          type: string
+                        version:
+                          description: version to install. Defaults to the server's
+                            default version.
+                          maxLength: 63
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  ownerRole:
+                    description: |-
+                      ownerRole is the role without login that owns the database and the objects of removed users.
+                      Defaults to a name derived from the database name.
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[A-Za-z0-9_][A-Za-z0-9_-]*$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: ownerRole is reserved by PostgreSQL
+                      rule: '!self.startsWith(''pg_'') && !(self in [''public'', ''none''])'
+                  schemas:
+                    description: schemas to create. Removing one from the list does
+                      not drop it.
+                    items:
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                    x-kubernetes-validations:
+                    - message: schema names starting with pg_ are reserved by PostgreSQL
+                      rule: self.all(s, !s.startsWith('pg_'))
+                type: object
+              serverRef:
+                description: serverRef is the ClusterDatabaseServer that holds the
+                  database.
+                properties:
+                  name:
+                    description: name of the ClusterDatabaseServer.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: serverRef is immutable
+                  rule: self == oldSelf
+            required:
+            - serverRef
             type: object
+            x-kubernetes-validations:
+            - message: name is immutable
+              rule: has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name
+                == oldSelf.name)
+            - message: encoding is immutable
+              rule: '(has(self.postgresql) && has(self.postgresql.encoding) ? self.postgresql.encoding
+                : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.encoding)
+                ? oldSelf.postgresql.encoding : "")'
+            - message: collate is immutable
+              rule: '(has(self.postgresql) && has(self.postgresql.collate) ? self.postgresql.collate
+                : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.collate)
+                ? oldSelf.postgresql.collate : "")'
+            - message: ctype is immutable
+              rule: '(has(self.postgresql) && has(self.postgresql.ctype) ? self.postgresql.ctype
+                : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.ctype)
+                ? oldSelf.postgresql.ctype : "")'
           status:
             description: status defines the observed state of ClusterDatabase
             properties:
               conditions:
-                description: |-
-                  conditions represent the current state of the ClusterDatabase resource.
-                  Each condition has a unique type and reflects the status of a specific aspect of the resource.
-
-                  Standard condition types include:
-                  - "Available": the resource is fully functional
-                  - "Progressing": the resource is being created or updated
-                  - "Degraded": the resource failed to reach or maintain its desired state
-
-                  The status of each condition is one of True, False, or Unknown.
+                description: conditions of the database.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -116,10 +312,33 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              databaseName:
+                description: databaseName is the name of the database on the server.
+                type: string
+              observedGeneration:
+                description: observedGeneration is the generation last handled by
+                  the operator.
+                format: int64
+                type: integer
+              ownerRole:
+                description: ownerRole is the role that owns the database, on engines
+                  that have one.
+                type: string
+              ownership:
+                description: ownership records whether the operator created or adopted
+                  the database.
+                enum:
+                - Created
+                - Adopted
+                type: string
             type: object
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: system databases cannot be managed
+          rule: '!((has(self.spec.name) ? self.spec.name : self.metadata.name) in
+            [''postgres'', ''template0'', ''template1''])'
     served: true
     storage: true
     subresources:
