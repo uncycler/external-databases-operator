@@ -1,0 +1,9 @@
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: ClusterDatabase
+metadata:
+  labels:
+    app.kubernetes.io/name: external-databases-operator
+    app.kubernetes.io/managed-by: kustomize
+  name: clusterdatabase-sample
+spec:
+  # TODO(user): Add fields here

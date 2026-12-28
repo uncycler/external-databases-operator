@@ -1,0 +1,44 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: manager-role
+rules:
+- apiGroups:
+  - external-databases.mautadine.com
+  resources:
+  - clusterdatabases
+  - clusterdatabaseservers
+  - databases
+  - databaseservers
+  - databaseusers
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - external-databases.mautadine.com
+  resources:
+  - clusterdatabases/finalizers
+  - clusterdatabaseservers/finalizers
+  - databases/finalizers
+  - databaseservers/finalizers
+  - databaseusers/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - external-databases.mautadine.com
+  resources:
+  - clusterdatabases/status
+  - clusterdatabaseservers/status
+  - databases/status
+  - databaseservers/status
+  - databaseusers/status
+  verbs:
+  - get
+  - patch
+  - update
