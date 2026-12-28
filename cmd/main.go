@@ -42,6 +42,7 @@ import (
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 	"github.com/uncycler/external-databases-operator/internal/controller"
+	"github.com/uncycler/external-databases-operator/internal/engine/mongodb"
 	"github.com/uncycler/external-databases-operator/internal/engine/mysql"
 	"github.com/uncycler/external-databases-operator/internal/engine/opensearch"
 	"github.com/uncycler/external-databases-operator/internal/engine/postgresql"
@@ -63,12 +64,16 @@ func init() {
 
 // availableEngines lists every engine compiled into the operator.
 var availableEngines = controller.Engines{
-	externaldatabasesv1alpha1.EnginePostgreSQL: postgresql.Engine{},
-	externaldatabasesv1alpha1.EngineMySQL:      mysql.Engine{},
-	externaldatabasesv1alpha1.EngineMariaDB:    mysql.Engine{MariaDB: true},
-	externaldatabasesv1alpha1.EngineRedis:      redis.Engine{},
-	externaldatabasesv1alpha1.EngineValkey:     redis.Engine{Valkey: true},
-	externaldatabasesv1alpha1.EngineOpenSearch: opensearch.Engine{},
+	externaldatabasesv1alpha1.EnginePostgreSQL:       postgresql.Engine{},
+	externaldatabasesv1alpha1.EngineMySQL:            mysql.Engine{},
+	externaldatabasesv1alpha1.EngineMariaDB:          mysql.Engine{MariaDB: true},
+	externaldatabasesv1alpha1.EngineRedis:            redis.Engine{},
+	externaldatabasesv1alpha1.EngineValkey:           redis.Engine{Valkey: true},
+	externaldatabasesv1alpha1.EngineOpenSearch:       opensearch.Engine{},
+	externaldatabasesv1alpha1.EngineMongoDB:          mongodb.Engine{Product: mongodb.MongoDB},
+	externaldatabasesv1alpha1.EngineAmazonDocumentDB: mongodb.Engine{Product: mongodb.AmazonDocumentDB},
+	externaldatabasesv1alpha1.EngineAzureDocumentDB:  mongodb.Engine{Product: mongodb.AzureDocumentDB},
+	externaldatabasesv1alpha1.EngineCosmosDB:         mongodb.Engine{Product: mongodb.CosmosDB},
 }
 
 // selectEngines returns the engines named in a comma-separated list.
@@ -118,7 +123,8 @@ func main() {
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
 	flag.StringVar(&operatorNamespace, "operator-namespace", os.Getenv("POD_NAMESPACE"),
 		"The namespace holding the Secrets and ConfigMaps of cluster-wide servers. Defaults to $POD_NAMESPACE.")
-	flag.StringVar(&engineNames, "engines", "PostgreSQL,MySQL,MariaDB,Redis,Valkey,OpenSearch",
+	flag.StringVar(&engineNames, "engines", "PostgreSQL,MySQL,MariaDB,Redis,Valkey,OpenSearch,"+
+		"MongoDB,AmazonDocumentDB,AzureDocumentDB,CosmosDB",
 		"Comma-separated list of database engines to enable.")
 	opts := zap.Options{
 		Development: true,

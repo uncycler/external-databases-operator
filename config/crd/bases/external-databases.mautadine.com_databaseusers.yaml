@@ -148,6 +148,100 @@ spec:
                 - message: each database can only be granted once
                   rule: self.all(a, self.exists_one(b, b.databaseRef.name == a.databaseRef.name
                     && b.databaseRef.kind == a.databaseRef.kind))
+              mongodb:
+                description: mongodb holds native permissions on MongoDB, Amazon DocumentDB
+                  and Azure DocumentDB.
+                properties:
+                  privileges:
+                    description: privileges that no existing role gives. The operator
+                      puts them in a role that only this user has.
+                    items:
+                      description: MongoDBPrivilege allows actions on a collection,
+                        or on a whole database.
+                      properties:
+                        actions:
+                          description: actions to allow. Azure DocumentDB only has
+                            find, insert, update and remove.
+                          items:
+                            description: MongoDBAction is an action on the documents,
+                              indexes or collections of a database.
+                            enum:
+                            - find
+                            - insert
+                            - update
+                            - remove
+                            - bypassDocumentValidation
+                            - changeStream
+                            - collMod
+                            - collStats
+                            - convertToCapped
+                            - createCollection
+                            - createIndex
+                            - createSearchIndexes
+                            - dbStats
+                            - dropCollection
+                            - dropIndex
+                            - dropSearchIndex
+                            - indexStats
+                            - listCollections
+                            - listIndexes
+                            - listSearchIndexes
+                            - planCacheRead
+                            - planCacheWrite
+                            - renameCollectionSameDB
+                            - updateSearchIndex
+                            - validate
+                            type: string
+                          maxItems: 32
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        collection:
+                          description: collection the actions apply to. Defaults to
+                            all collections of the database.
+                          maxLength: 255
+                          minLength: 1
+                          type: string
+                        database:
+                          description: database is the name on the server.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[A-Za-z0-9_][A-Za-z0-9_-]*$
+                          type: string
+                      required:
+                      - actions
+                      - database
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  roles:
+                    description: roles that the user gets.
+                    items:
+                      description: MongoDBRole is an existing role.
+                      properties:
+                        database:
+                          description: database that the role belongs to. It is admin
+                            for readAnyDatabase and clusterMonitor.
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[A-Za-z0-9_][A-Za-z0-9_-]*$
+                          type: string
+                        role:
+                          description: |-
+                            role is the name of a custom role, or one of read, readWrite, dbAdmin, readAnyDatabase and
+                            clusterMonitor. Roles that administer users or the server are refused.
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                      required:
+                      - database
+                      - role
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               mysql:
                 description: mysql holds native MySQL and MariaDB permissions.
                 properties:
@@ -588,8 +682,8 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: only one engine block is allowed
-              rule: '[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch)].filter(b,
-                b).size() <= 1'
+              rule: '[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch),
+                has(self.mongodb)].filter(b, b).size() <= 1'
           status:
             description: status defines the observed state of DatabaseUser
             properties:

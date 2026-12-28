@@ -34,6 +34,14 @@ jobs:
       - name: Verify kind installation
         run: kind version
 
+      # The runner has MySQL, and its AppArmor profile also applies to MySQL in the pods of kind.
+      # https://kind.sigs.k8s.io/docs/user/known-issues/#apparmor
+      - name: Remove the AppArmor profile of MySQL
+        run: |
+          if sudo test -e /etc/apparmor.d/usr.sbin.mysqld; then
+            sudo apparmor_parser -R /etc/apparmor.d/usr.sbin.mysqld || true
+          fi
+
       - name: Running Test e2e
         run: |
           go mod tidy

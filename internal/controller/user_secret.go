@@ -65,7 +65,10 @@ const (
 	postgresqlScheme = "postgresql"
 	mysqlScheme      = "mysql"
 	redisScheme      = "redis"
-	httpScheme       = "http"
+	mongoDBScheme    = "mongodb"
+
+	sslModeDisable = "disable"
+	httpScheme     = "http"
 )
 
 // clientSettings is what differs between engines for clients.
@@ -84,6 +87,14 @@ var clientSettings = map[externaldatabasesv1alpha1.Engine]struct {
 	externaldatabasesv1alpha1.EngineRedis:      {name: redisScheme, scheme: redisScheme, port: 6379, twoPasswords: true},
 	externaldatabasesv1alpha1.EngineValkey:     {name: "valkey", scheme: redisScheme, port: 6379, twoPasswords: true},
 	externaldatabasesv1alpha1.EngineOpenSearch: {name: "opensearch", scheme: httpScheme, port: 9200},
+	externaldatabasesv1alpha1.EngineMongoDB:    {name: mongoDBScheme, scheme: mongoDBScheme, port: 27017, databases: true},
+	externaldatabasesv1alpha1.EngineAmazonDocumentDB: {
+		name: "documentdb", scheme: mongoDBScheme, port: 27017, databases: true,
+	},
+	externaldatabasesv1alpha1.EngineAzureDocumentDB: {
+		name: "documentdb", scheme: mongoDBScheme, port: 10260, databases: true,
+	},
+	externaldatabasesv1alpha1.EngineCosmosDB: {name: "cosmosdb", scheme: mongoDBScheme, port: 10255, databases: true},
 }
 
 // generatedPassword matches what newPassword returns. Anything else in the Secret was put there by
@@ -141,7 +152,7 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 		case externaldatabasesv1alpha1.InsecureSkipVerify:
 			sslMode = "require"
 		case externaldatabasesv1alpha1.InsecureDisableTLS:
-			sslMode = "disable"
+			sslMode = sslModeDisable
 		}
 	}
 	uri := url.URL{
@@ -159,8 +170,11 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 	if settings.databases {
 		uri.Path = "/" + cmp.Or(c.database, c.maintenance)
 	}
-	if sslMode != "disable" && (settings.scheme == redisScheme || settings.scheme == httpScheme) {
+	if sslMode != sslModeDisable && (settings.scheme == redisScheme || settings.scheme == httpScheme) {
 		uri.Scheme += "s"
+	}
+	if settings.scheme == mongoDBScheme {
+		c.mongoDBAddress(&uri, values, addresses, sslMode)
 	}
 	if len(addresses) > 1 {
 		values["endpoints"] = strings.Join(addresses, ",")
@@ -186,6 +200,43 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 		data[key] = out.Bytes()
 	}
 	return data, nil
+}
+
+// mongoDBAddress completes the URI. Its clients take every endpoint, and need to know how to log in.
+func (c credentials) mongoDBAddress(uri *url.URL, values map[string]string, addresses []string, sslMode string) {
+	query := url.Values{"tls": {strconv.FormatBool(sslMode != sslModeDisable)}}
+	if sslMode == "require" {
+		query.Set("tlsInsecure", "true")
+	}
+	uri.Host = strings.Join(addresses, ",")
+	if native := c.server.MongoDB; native != nil {
+		if native.SRV {
+			uri.Scheme, uri.Host = mongoDBScheme+"+srv", values["host"]
+			delete(values, "port") // DNS has it
+		}
+		if native.ReplicaSet != "" {
+			query.Set("replicaSet", native.ReplicaSet)
+		}
+	}
+	if c.password == "" {
+		// The server finds the user by the subject of the certificate.
+		values["username"] = certificateSubject(c.username, c.server.Engine).String()
+		uri.User = nil
+		query.Set("authMechanism", "MONGODB-X509")
+		query.Set("authSource", "$external")
+	} else {
+		query.Set("authSource", "admin")
+	}
+	switch c.server.Engine {
+	case externaldatabasesv1alpha1.EngineMongoDB, externaldatabasesv1alpha1.EngineAzureDocumentDB:
+		if c.password != "" {
+			query.Set("authMechanism", "SCRAM-SHA-256")
+		}
+	}
+	if c.server.Engine != externaldatabasesv1alpha1.EngineMongoDB {
+		query.Set("retryWrites", "false")
+	}
+	uri.RawQuery = query.Encode()
 }
 
 func secretName(user *externaldatabasesv1alpha1.DatabaseUser) string {

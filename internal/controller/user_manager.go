@@ -137,7 +137,7 @@ func (r *userManager) ensure(
 	}
 	if err := checkEngineBlocks(server.spec.Engine, postgreSQLBlock(user.Spec.PostgreSQL != nil),
 		mySQLBlock(user.Spec.MySQL != nil), redisBlock(user.Spec.Redis != nil),
-		openSearchBlock(user.Spec.OpenSearch != nil)); err != nil {
+		openSearchBlock(user.Spec.OpenSearch != nil), mongoDBBlock(user.Spec.MongoDB != nil)); err != nil {
 		return renewAt, err
 	}
 	if limit := maxUsername(server.spec.Engine); len(user.Spec.Username) > limit {
@@ -155,6 +155,7 @@ func (r *userManager) ensure(
 	if err != nil {
 		return renewAt, err
 	}
+	desired.ClientCertificate = method == externaldatabasesv1alpha1.AuthMethodMTLS
 	secret, err := r.getSecret(ctx, user)
 	if err != nil {
 		return renewAt, err
@@ -293,11 +294,12 @@ func (r *userManager) ensureCertificate(
 	eng engine.Engine, admin, login engine.Config,
 ) (renewAt time.Time, err error) {
 	lifetime := certificateLifetime(user)
+	subject := certificateSubject(creds.username, creds.server.Engine)
 	pair := currentCertificate(secret)
-	if pair != nil && certificateValid(pair.Leaf, creds.username, authority, lifetime, r.Now()) {
+	if pair != nil && certificateValid(pair.Leaf, subject, authority, lifetime, r.Now()) {
 		creds.cert, creds.key = secret.Data[corev1.TLSCertKey], secret.Data[corev1.TLSPrivateKeyKey]
 	} else {
-		if creds.cert, creds.key, err = authority.Issue(creds.username, lifetime, r.Now()); err != nil {
+		if creds.cert, creds.key, err = authority.Issue(subject, lifetime, r.Now()); err != nil {
 			return renewAt, problemf(reasonClientCAUnavailable, "issuing a certificate: %w", err)
 		}
 		issued, err := tls.X509KeyPair(creds.cert, creds.key)
@@ -317,7 +319,7 @@ func (r *userManager) ensureCertificate(
 	if err != nil {
 		return renewAt, err
 	}
-	if err := addFormats(data, secretSpec.Formats, pair, secret); err != nil {
+	if err := addFormats(data, secretSpec.Formats, pair, secret, creds.server.Engine); err != nil {
 		return renewAt, err
 	}
 	if err := r.replaceSecret(ctx, user, secret, data, nil); err != nil {
@@ -452,6 +454,17 @@ func (r *userManager) desiredUser(
 		for _, grant := range search.Indices {
 			desired.OpenSearch.Indices = append(desired.OpenSearch.Indices, engine.OpenSearchIndexGrant{
 				Patterns: toStrings(grant.Patterns), Level: accessLevels[grant.Access], Actions: toStrings(grant.Actions),
+			})
+		}
+	}
+	if native := user.Spec.MongoDB; native != nil {
+		desired.MongoDB = &engine.MongoDBAccess{}
+		for _, role := range native.Roles {
+			desired.MongoDB.Roles = append(desired.MongoDB.Roles, engine.MongoDBRole(role))
+		}
+		for _, p := range native.Privileges {
+			desired.MongoDB.Privileges = append(desired.MongoDB.Privileges, engine.MongoDBPrivilege{
+				Database: p.Database, Collection: p.Collection, Actions: toStrings(p.Actions),
 			})
 		}
 	}

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -68,6 +69,17 @@ var _ = BeforeSuite(func() {
 
 var _ = AfterSuite(func() {
 	teardownCertManager()
+})
+
+// On GitHub, failures are shown on the page of the run at once, even if the rest never finishes.
+var _ = ReportAfterEach(func(report SpecReport) {
+	if os.Getenv("GITHUB_ACTIONS") != "true" || !report.Failed() {
+		return
+	}
+	message := []rune(report.Failure.Location.String() + "\n" + report.Failure.Message)
+	message = message[:min(len(message), 3000)]
+	fmt.Printf("\n::error title=%s::%s\n", strings.NewReplacer("%", "%25", ",", "%2C", ":", "%3A").Replace(report.LeafNodeText),
+		strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(string(message)))
 })
 
 // Disable kubectl kuberc by default for test isolation.

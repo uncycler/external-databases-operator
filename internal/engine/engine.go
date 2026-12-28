@@ -22,6 +22,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 )
 
@@ -64,6 +65,10 @@ type Config struct {
 	// PasswordPlugin is how a MariaDB server checks the passwords of users. It is empty when no user has
 	// a password.
 	PasswordPlugin string
+	// ReplicaSet is the name of the replica set of a MongoDB server. The driver finds it when it is empty.
+	ReplicaSet string
+	// SRV is set when the endpoint is a name to look up in DNS, which lists the servers of MongoDB.
+	SRV bool
 	// ClientCertificates is set when users may log in with a certificate.
 	ClientCertificates bool
 }
@@ -105,12 +110,23 @@ type Database struct {
 	CType      string
 	Schemas    []string
 	Extensions []Extension
+
+	// Throughput is nil when the operator leaves it alone. It only exists on Cosmos DB.
+	Throughput *Throughput
+}
+
+// Throughput is what a database provides, in request units per second. One of the two is set.
+type Throughput struct {
+	Manual       int64
+	AutoscaleMax int64
 }
 
 // DatabaseState describes a database after EnsureDatabase.
 type DatabaseState struct {
 	// Adopted is true when the database existed before the operator managed it.
 	Adopted bool
+	// CreatedOnWrite is set when the server only creates the database once it has data.
+	CreatedOnWrite bool
 }
 
 // AccessLevel is a permission preset on a database.
@@ -175,6 +191,31 @@ type OpenSearchIndexGrant struct {
 	Actions []string
 }
 
+// MongoDBAccess holds native MongoDB permissions.
+type MongoDBAccess struct {
+	Roles      []MongoDBRole
+	Privileges []MongoDBPrivilege
+}
+
+// MongoDBRole is an existing role, and the database it is defined in or applies to.
+type MongoDBRole struct{ Role, Database string }
+
+// MongoDBPrivilege allows actions on a collection, or on the whole database when it is empty.
+type MongoDBPrivilege struct {
+	Database   string
+	Collection string
+	Actions    []string
+}
+
+// CertificateOrganization is in the client certificates for MongoDB. It takes a client for one of its own
+// servers when the organisation fields of their certificates are the same, including when both are empty.
+const CertificateOrganization = "external-databases-operator"
+
+// MongoDBSubject is in the certificate of a MongoDB user. As text, it is the name of the user.
+func MongoDBSubject(username string) pkix.Name {
+	return pkix.Name{CommonName: username, Organization: []string{CertificateOrganization}}
+}
+
 // Credentials is what a user logs in with: a password or a certificate.
 type Credentials struct {
 	Password string
@@ -192,6 +233,9 @@ type User struct {
 	Adopt           bool
 	PreviouslyOwned bool
 
+	// ClientCertificate is set when the user logs in with a certificate.
+	ClientCertificate bool
+
 	// Access has one entry per database, including those that only appear in native grants.
 	Access []DatabaseAccess
 
@@ -200,6 +244,7 @@ type User struct {
 	MySQLGrants        []MySQLGrant
 	Redis              *RedisAccess
 	OpenSearch         *OpenSearchAccess
+	MongoDB            *MongoDBAccess
 }
 
 // UserState describes a user after EnsureUser.

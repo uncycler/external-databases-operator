@@ -99,7 +99,7 @@ func NormalizeFingerprint(s string) string {
 }
 
 // Issue returns a client certificate and its new private key. It never outlives the authority.
-func (a *Authority) Issue(commonName string, lifetime time.Duration, now time.Time) (certPEM, keyPEM []byte, err error) {
+func (a *Authority) Issue(subject pkix.Name, lifetime time.Duration, now time.Time) (certPEM, keyPEM []byte, err error) {
 	if !now.Before(a.Certificate.NotAfter) {
 		return nil, nil, errors.New("the CA has expired")
 	}
@@ -112,7 +112,7 @@ func (a *Authority) Issue(commonName string, lifetime time.Duration, now time.Ti
 		notAfter = a.Certificate.NotAfter
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
-		Subject:     pkix.Name{CommonName: commonName},
+		Subject:     subject,
 		NotBefore:   now.Add(-clockSkew),
 		NotAfter:    notAfter,
 		KeyUsage:    x509.KeyUsageDigitalSignature,

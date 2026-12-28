@@ -317,8 +317,67 @@ type OpenSearchUser struct {
 	ClusterPermissions []OpenSearchAction `json:"clusterPermissions,omitempty"`
 }
 
+// MongoDBRole is an existing role.
+type MongoDBRole struct {
+	// role is the name of a custom role, or one of read, readWrite, dbAdmin, readAnyDatabase and
+	// clusterMonitor. Roles that administer users or the server are refused.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	Role string `json:"role"`
+
+	// database that the role belongs to. It is admin for readAnyDatabase and clusterMonitor.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_][A-Za-z0-9_-]*$`
+	// +required
+	Database string `json:"database"`
+}
+
+// MongoDBAction is an action on the documents, indexes or collections of a database.
+// +kubebuilder:validation:Enum=find;insert;update;remove;bypassDocumentValidation;changeStream;collMod;collStats;convertToCapped;createCollection;createIndex;createSearchIndexes;dbStats;dropCollection;dropIndex;dropSearchIndex;indexStats;listCollections;listIndexes;listSearchIndexes;planCacheRead;planCacheWrite;renameCollectionSameDB;updateSearchIndex;validate
+type MongoDBAction string
+
+// MongoDBPrivilege allows actions on a collection, or on a whole database.
+type MongoDBPrivilege struct {
+	// database is the name on the server.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_][A-Za-z0-9_-]*$`
+	// +required
+	Database string `json:"database"`
+
+	// collection the actions apply to. Defaults to all collections of the database.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=255
+	// +optional
+	Collection string `json:"collection,omitempty"`
+
+	// actions to allow. Azure DocumentDB only has find, insert, update and remove.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=set
+	// +required
+	Actions []MongoDBAction `json:"actions"`
+}
+
+// MongoDBUser holds native permissions on MongoDB, Amazon DocumentDB and Azure DocumentDB.
+type MongoDBUser struct {
+	// roles that the user gets.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Roles []MongoDBRole `json:"roles,omitempty"`
+
+	// privileges that no existing role gives. The operator puts them in a role that only this user has.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Privileges []MongoDBPrivilege `json:"privileges,omitempty"`
+}
+
 // DatabaseUserSpec defines a user, its permissions and its credentials.
-// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch)].filter(b, b).size() <= 1",message="only one engine block is allowed"
+// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch), has(self.mongodb)].filter(b, b).size() <= 1",message="only one engine block is allowed"
 type DatabaseUserSpec struct {
 	// serverRef is the server that holds the user.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="serverRef is immutable"
@@ -374,6 +433,10 @@ type DatabaseUserSpec struct {
 	// opensearch holds OpenSearch permissions.
 	// +optional
 	OpenSearch *OpenSearchUser `json:"opensearch,omitempty"`
+
+	// mongodb holds native permissions on MongoDB, Amazon DocumentDB and Azure DocumentDB.
+	// +optional
+	MongoDB *MongoDBUser `json:"mongodb,omitempty"`
 
 	// secret configures the generated Secret.
 	// +optional

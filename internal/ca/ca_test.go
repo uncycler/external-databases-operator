@@ -34,7 +34,7 @@ func TestIssue(t *testing.T) {
 	}
 	issue := func(lifetime time.Duration, at time.Time) *x509.Certificate {
 		t.Helper()
-		certPEM, keyPEM, err := authority.Issue("app", lifetime, at)
+		certPEM, keyPEM, err := authority.Issue(pkix.Name{CommonName: "app"}, lifetime, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +72,7 @@ func TestIssue(t *testing.T) {
 	if late := issue(90*time.Hour, end.Add(-time.Hour)); late.NotAfter.After(end) {
 		t.Error("a certificate outlives its CA")
 	}
-	if _, _, err := authority.Issue("app", time.Hour, end); err == nil {
+	if _, _, err := authority.Issue(pkix.Name{CommonName: "app"}, time.Hour, end); err == nil {
 		t.Error("an expired CA issued a certificate")
 	}
 }
@@ -90,7 +90,7 @@ func TestParse(t *testing.T) {
 	if _, err := Parse(authority.CertPEM, other.KeyPEM); err == nil {
 		t.Error("the key of another CA was accepted")
 	}
-	leaf, key, err := authority.Issue("app", time.Hour, now)
+	leaf, key, err := authority.Issue(pkix.Name{CommonName: "app"}, time.Hour, now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,8 +1,9 @@
 # Design
 
 Status: agreed on 2026-12-28. For now, the operator manages databases and users on
-PostgreSQL, MySQL and MariaDB, and users on Redis, Valkey and OpenSearch, with passwords
-or client certificates.
+PostgreSQL, MySQL, MariaDB and MongoDB, and users on Redis, Valkey and OpenSearch, with
+passwords or client certificates. Amazon DocumentDB, Azure DocumentDB and Azure Cosmos DB are
+experimental.
 
 ## Purpose
 
@@ -92,6 +93,17 @@ Redis users get a preset on key patterns, never the commands that administer the
 On OpenSearch, a user is a role and a mapping with the same name, plus an internal user if it
 has a password. The operator reports other roles mapped to the user, but does not change them.
 
+Amazon DocumentDB, Azure DocumentDB and Azure Cosmos DB (RU) speak the protocol of MongoDB. They are
+engines of their own in the same package, because they differ in what they allow, and each refuses
+what its server cannot do:
+
+- Azure DocumentDB only limits a user to one database through custom roles, which are in preview.
+  The operator never falls back to the built-in roles, which cover every database.
+- Cosmos DB gets databases and their throughput. Its users need the management API of Azure, which
+  may come later.
+
+They stay experimental until they are tested on real accounts.
+
 ## Authentication
 
 A server lists its allowed methods in order of preference. A user gets the first
@@ -100,7 +112,7 @@ reports failures. It never falls back to a weaker method on its own.
 
 | Method | Engines in v1 |
 |---|---|
-| mTLS | All |
+| mTLS | All, except Amazon DocumentDB, Azure DocumentDB and Cosmos DB |
 | Generated password over verified TLS | All |
 | AWS IAM | RDS PostgreSQL and MySQL |
 
@@ -115,6 +127,11 @@ reports failures. It never falls back to a weaker method on its own.
   user is logged in. It refuses certificates while `default` is open.
 - On OpenSearch, a user with a certificate has no internal user, because that would add a
   password as another way in.
+- On MongoDB, certificates also contain the organisation `external-databases-operator`. The server
+  takes a client for a member of its cluster if the organisation fields of their certificates match.
+- On MongoDB, users with a password and with a certificate are different users. The operator drops
+  the one that is no longer needed.
+- The cloud services that speak the protocol of MongoDB get passwords only.
 - With AWS IAM, the operator configures the database user. IAM policies and pod
   identity belong to the platform team, and the application generates its token.
 
@@ -194,7 +211,7 @@ One Secret is created beside each `DatabaseUser` and mounted as a normal volume.
 | `type`, `host`, `port`, `username`, `database`, `uri`, `ca.crt` | Where they apply |
 | `password` | Password authentication |
 | `tls.crt`, `tls.key` | mTLS |
-| `tls.pem` | mTLS with the format `CombinedPEM`, for MongoDB clients |
+| `tls.pem` | mTLS on MongoDB, or with the format `CombinedPEM` |
 | `keystore.p12`, `keystore.password` | mTLS with the format `PKCS12`, for Java |
 
 Custom Go templates can add more keys. Labels and annotations of the Secret are
@@ -212,8 +229,8 @@ pod reads the updated Secret.
 
 - **Existing objects:** never taken over unless the resource opts in to adoption.
 - **Proof of ownership:** the resource's ID is stored on the server, on PostgreSQL
-  in the comment of the owner role, on MySQL and MariaDB in a small database named
-  `external_databases_operator`, on Redis and Valkey in a rule of the user that allows
+  in the comment of the owner role, on MySQL, MariaDB, MongoDB and the services like it in a small
+  database named `external_databases_operator`, on Redis and Valkey in a rule of the user that allows
   nothing, on OpenSearch in the description of the role. It is written before or with the object.
   Nothing without the right ID is ever changed or dropped, even if the status of
   the resource is lost or wrong.

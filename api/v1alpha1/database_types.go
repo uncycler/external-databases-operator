@@ -103,8 +103,35 @@ type MySQLDatabase struct {
 	Collation string `json:"collation,omitempty"`
 }
 
+// CosmosDBThroughput is what the database provides, in request units per second (RU/s).
+// +kubebuilder:validation:XValidation:rule="has(self.manual) != has(self.autoscaleMax)",message="set either manual or autoscaleMax"
+type CosmosDBThroughput struct {
+	// manual is a fixed throughput. At least 400, in steps of 100.
+	// +kubebuilder:validation:Minimum=400
+	// +kubebuilder:validation:Maximum=1000000
+	// +kubebuilder:validation:MultipleOf=100
+	// +optional
+	Manual *int64 `json:"manual,omitempty"`
+
+	// autoscaleMax is the most that Cosmos DB scales up to. It never scales below a tenth of it. At least
+	// 1000, in steps of 1000.
+	// +kubebuilder:validation:Minimum=1000
+	// +kubebuilder:validation:Maximum=1000000
+	// +kubebuilder:validation:MultipleOf=1000
+	// +optional
+	AutoscaleMax *int64 `json:"autoscaleMax,omitempty"`
+}
+
+// CosmosDBDatabase holds settings that only apply to Azure Cosmos DB.
+type CosmosDBDatabase struct {
+	// throughput shared by the collections of the database. It can only be added when the database is
+	// created. Without it, the operator never changes the throughput.
+	// +optional
+	Throughput *CosmosDBThroughput `json:"throughput,omitempty"`
+}
+
 // DatabaseParameters holds the settings shared by Database and ClusterDatabase.
-// +kubebuilder:validation:XValidation:rule="!(has(self.postgresql) && has(self.mysql))",message="only one engine block is allowed"
+// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.cosmosdb)].filter(b, b).size() <= 1",message="only one engine block is allowed"
 // +kubebuilder:validation:XValidation:rule="has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name == oldSelf.name)",message="name is immutable"
 // +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.encoding) ? self.postgresql.encoding : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.encoding) ? oldSelf.postgresql.encoding : "")`,message="encoding is immutable"
 // +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.collate) ? self.postgresql.collate : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.collate) ? oldSelf.postgresql.collate : "")`,message="collate is immutable"
@@ -135,6 +162,10 @@ type DatabaseParameters struct {
 	// mysql holds settings that only apply to MySQL and MariaDB.
 	// +optional
 	MySQL *MySQLDatabase `json:"mysql,omitempty"`
+
+	// cosmosdb holds settings that only apply to Azure Cosmos DB.
+	// +optional
+	CosmosDB *CosmosDBDatabase `json:"cosmosdb,omitempty"`
 }
 
 // DatabaseSpec defines a logical database.

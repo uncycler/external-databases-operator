@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -68,6 +69,11 @@ func (d databaseResource) desired(kind externaldatabasesv1alpha1.Engine) engine.
 	}
 	if my := d.params.MySQL; my != nil {
 		db.Encoding, db.Collate = my.CharacterSet, my.Collation
+	}
+	if cosmos := d.params.CosmosDB; cosmos != nil && cosmos.Throughput != nil {
+		db.Throughput = &engine.Throughput{
+			Manual: ptr.Deref(cosmos.Throughput.Manual, 0), AutoscaleMax: ptr.Deref(cosmos.Throughput.AutoscaleMax, 0),
+		}
 	}
 	if kind == externaldatabasesv1alpha1.EnginePostgreSQL {
 		db.OwnerRole = naming.Shorten(name+"_owner", maxDatabaseName)
@@ -118,11 +124,15 @@ func (r *databaseManager) reconcile(ctx context.Context, db databaseResource) (c
 	if state.Adopted {
 		db.status.Ownership = externaldatabasesv1alpha1.OwnershipAdopted
 	}
+	message := "The database matches the resource"
+	if state.CreatedOnWrite {
+		message = "The database is reserved, and the server creates it when data is first written"
+	}
 	meta.SetStatusCondition(&db.status.Conditions, metav1.Condition{
 		Type:               externaldatabasesv1alpha1.ConditionReady,
 		Status:             metav1.ConditionTrue,
 		Reason:             reasonAvailable,
-		Message:            "The database matches the resource",
+		Message:            message,
 		ObservedGeneration: db.GetGeneration(),
 	})
 	if !equality.Semantic.DeepEqual(before, db.status) {
@@ -148,7 +158,8 @@ func (r *databaseManager) ensure(
 		return fail(server, err)
 	}
 	if err := checkEngineBlocks(server.spec.Engine,
-		postgreSQLBlock(db.params.PostgreSQL != nil), mySQLBlock(db.params.MySQL != nil)); err != nil {
+		postgreSQLBlock(db.params.PostgreSQL != nil), mySQLBlock(db.params.MySQL != nil),
+		cosmosDBBlock(db.params.CosmosDB != nil)); err != nil {
 		return fail(server, err)
 	}
 	desired = db.desired(server.spec.Engine)
@@ -259,6 +270,17 @@ func redisBlock(present bool) engineBlock {
 
 func openSearchBlock(present bool) engineBlock {
 	return engineBlock{"opensearch", present, []externaldatabasesv1alpha1.Engine{externaldatabasesv1alpha1.EngineOpenSearch}}
+}
+
+func mongoDBBlock(present bool) engineBlock {
+	return engineBlock{"mongodb", present, []externaldatabasesv1alpha1.Engine{
+		externaldatabasesv1alpha1.EngineMongoDB, externaldatabasesv1alpha1.EngineAmazonDocumentDB,
+		externaldatabasesv1alpha1.EngineAzureDocumentDB,
+	}}
+}
+
+func cosmosDBBlock(present bool) engineBlock {
+	return engineBlock{"cosmosdb", present, []externaldatabasesv1alpha1.Engine{externaldatabasesv1alpha1.EngineCosmosDB}}
 }
 
 // checkEngineBlocks refuses settings for another engine than that of the server.

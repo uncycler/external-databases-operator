@@ -31,6 +31,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/uncycler/external-databases-operator/test/mongoserver"
 	"github.com/uncycler/external-databases-operator/test/mysqlserver"
 	"github.com/uncycler/external-databases-operator/test/opensearchserver"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
@@ -86,16 +87,23 @@ var _ = Describe("Manager", Ordered, func() {
 		cmd := exec.Command("kubectl", "delete", "pod", "curl-metrics", "-n", namespace)
 		_, _ = utils.Run(cmd)
 
+		// After a failure, resources may be left. Without the operator, their finalizers would block the
+		// rest of the cleanup forever.
+		By("removing resources that are left")
+		kinds := "databaseusers,databases.external-databases.mautadine.com,clusterdatabases," +
+			"databaseservers,clusterdatabaseservers"
+		_, _ = utils.Run(exec.Command("kubectl", "annotate", kinds, "--all", "-A", "--overwrite",
+			"external-databases.mautadine.com/force-delete=true"))
+		_, _ = utils.Run(exec.Command("kubectl", "delete", kinds, "--all", "-A", "--timeout=1m"))
+
 		By("undeploying the controller-manager")
-		cmd = exec.Command("make", "undeploy")
-		_, _ = utils.Run(cmd)
+		_, _ = utils.Run(exec.Command("timeout", "3m", "make", "undeploy"))
 
 		By("uninstalling CRDs")
-		cmd = exec.Command("make", "uninstall")
-		_, _ = utils.Run(cmd)
+		_, _ = utils.Run(exec.Command("timeout", "1m", "make", "uninstall"))
 
 		By("removing manager namespace")
-		cmd = exec.Command("kubectl", "delete", "ns", namespace)
+		cmd = exec.Command("kubectl", "delete", "ns", namespace, "--timeout=2m")
 		_, _ = utils.Run(cmd)
 	})
 
@@ -759,6 +767,122 @@ spec:
 			Expect(run("logs", "client", "-n", ns)).To(ContainSubstring(ns + "-app"))
 			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
 			run("delete", "databaseserver", "redis", "-n", ns, "--timeout=1m")
+		})
+
+		It("should let a pod use MongoDB with a client certificate, as in the guide", func() {
+			run := func(args ...string) string {
+				GinkgoHelper()
+				output, err := utils.Run(exec.Command("kubectl", args...))
+				Expect(err).NotTo(HaveOccurred())
+				return output
+			}
+			apply := func(manifest string) {
+				GinkgoHelper()
+				cmd := exec.Command("kubectl", "apply", "-f", "-")
+				cmd.Stdin = strings.NewReader(manifest)
+				_, err := utils.Run(cmd)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			const ns = "e2e-mongodb"
+			run("create", "namespace", ns)
+			DeferCleanup(func() {
+				_, _ = utils.Run(exec.Command("kubectl", "delete", "namespace", ns, "--ignore-not-found", "--wait=false"))
+			})
+
+			By("running a server that trusts the CA published by the operator")
+			clientCA := run("get", "configmap", "external-databases-operator-client-ca", "-n", namespace,
+				"-o", `jsonpath={.data.ca\.crt}`)
+			serverCA, err := pgserver.NewCA()
+			Expect(err).NotTo(HaveOccurred())
+			cert, key, err := serverCA.Issue("mongodb." + ns + ".svc")
+			Expect(err).NotTo(HaveOccurred())
+			run("create", "secret", "generic", "setup", "-n", ns,
+				"--from-literal=ca.crt="+clientCA, "--from-literal=server.pem="+string(cert)+string(key),
+				"--from-literal=setup.js="+mongoserver.Setup)
+			run("create", "configmap", "server-ca", "-n", ns, "--from-literal=ca.crt="+string(serverCA.PEM))
+			run("create", "secret", "generic", "admin", "-n", ns, "--from-literal=password="+mongoserver.Password)
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: mongodb, namespace: ` + ns + `, labels: {app: mongodb}}
+spec:
+  containers:
+    - name: mongodb
+      image: mongo:7.0
+      args: [--tlsMode, requireTLS, --tlsCertificateKeyFile, /setup/server.pem, --tlsCAFile, /setup/ca.crt,
+        --tlsAllowConnectionsWithoutCertificates, --wiredTigerCacheSizeGB, "0.25"]
+      env:
+        - {name: MONGO_INITDB_ROOT_USERNAME, value: root}
+        - {name: MONGO_INITDB_ROOT_PASSWORD, value: ` + mongoserver.Password + `}
+      volumeMounts:
+        - {name: setup, mountPath: /setup}
+        - {name: setup, mountPath: /docker-entrypoint-initdb.d/setup.js, subPath: setup.js}
+      readinessProbe: {tcpSocket: {port: 27017}, periodSeconds: 1}
+  volumes: [{name: setup, secret: {secretName: setup}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: mongodb, namespace: ` + ns + `}
+spec: {selector: {app: mongodb}, ports: [{port: 27017}]}
+`)
+			run("wait", "pod/mongodb", "-n", ns, "--for=condition=Ready", "--timeout=3m")
+			apply(`
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseServer
+metadata: {name: mongodb, namespace: ` + ns + `}
+spec:
+  engine: MongoDB
+  endpoints: [{host: mongodb.` + ns + `.svc}]
+  tls: {caRef: {kind: ConfigMap, name: server-ca}}
+  admin: {username: ` + mongoserver.AdminUser + `, authMethod: Password, secretRef: {name: admin}}
+  authMethods: [MTLS]
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: Database
+metadata: {name: shop, namespace: ` + ns + `}
+spec:
+  serverRef: {name: mongodb}
+  deletionPolicy: Delete
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseUser
+metadata: {name: app, namespace: ` + ns + `}
+spec:
+  serverRef: {name: mongodb}
+  grants: [{databaseRef: {name: shop}, access: ReadWrite}]
+`)
+			run("wait", "databaseuser/app", "-n", ns, "--for=condition=Ready", "--timeout=4m")
+
+			By("logging in from a pod that does not run as root")
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: ` + ns + `}
+spec:
+  restartPolicy: Never
+  securityContext: {runAsUser: 1000, runAsNonRoot: true, fsGroup: 1000}
+  containers:
+    - name: client
+      image: mongo:7.0
+      command:
+        - sh
+        - -ec
+        - |
+          export HOME=/tmp
+          mongosh "$(cat /credentials/uri)" --quiet --tlsCAFile /credentials/ca.crt \
+            --tlsCertificateKeyFile /credentials/tls.pem --eval '
+              db.orders.insertOne({ total: 42 });
+              print("total:", db.orders.findOne().total);
+              print(db.runCommand({ connectionStatus: 1 }).authInfo.authenticatedUsers[0].user);'
+      volumeMounts: [{name: credentials, mountPath: /credentials, readOnly: true}]
+  volumes: [{name: credentials, secret: {secretName: app, defaultMode: 0440}}]
+`)
+			run("wait", "pod/client", "-n", ns, "--for=jsonpath={.status.phase}=Succeeded", "--timeout=2m")
+			Expect(run("logs", "client", "-n", ns)).To(And(
+				ContainSubstring("total: 42"), ContainSubstring("CN="+ns+"-app,O=external-databases-operator")))
+			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
+			run("delete", "database", "shop", "-n", ns, "--timeout=1m")
+			run("delete", "databaseserver", "mongodb", "-n", ns, "--timeout=1m")
 		})
 
 		It("should let a pod log in to OpenSearch with a client certificate, as in the guide", func() {

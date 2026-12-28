@@ -86,9 +86,10 @@ type ServerTLS struct {
 
 // AdminAccess is how the operator itself logs in to the server.
 type AdminAccess struct {
-	// username of the admin account. No DatabaseUser may use this name with MTLS.
+	// username of the admin account. No DatabaseUser may use this name with MTLS. On MongoDB with MTLS,
+	// it is the whole subject of the certificate, such as CN=operator,O=example.
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:MaxLength=512
 	// +required
 	Username string `json:"username"`
 
@@ -129,20 +130,39 @@ type MySQLServer struct {
 	PasswordPlugin MariaDBPasswordPlugin `json:"passwordPlugin,omitempty"`
 }
 
+// MongoDBServer holds settings that only apply to MongoDB, Amazon DocumentDB and Azure DocumentDB.
+type MongoDBServer struct {
+	// replicaSet is the name of the replica set. Clients then find all of its members.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_.-]+$`
+	// +optional
+	ReplicaSet string `json:"replicaSet,omitempty"`
+
+	// srv is set when the endpoint is a name to look up in DNS, as in addresses that start with
+	// mongodb+srv.
+	// +optional
+	SRV bool `json:"srv,omitempty"`
+}
+
 // DatabaseServerSpec defines a database server that the operator connects to but does not run.
-// +kubebuilder:validation:XValidation:rule="size(self.endpoints) == 1 || self.engine in ['Redis', 'Valkey']",message="this engine accepts exactly one endpoint"
+// +kubebuilder:validation:XValidation:rule="size(self.endpoints) == 1 || self.engine in ['Redis', 'Valkey', 'MongoDB', 'AmazonDocumentDB']",message="this engine accepts exactly one endpoint"
 // +kubebuilder:validation:XValidation:rule="!has(self.postgresql) || self.engine == 'PostgreSQL'",message="postgresql settings only apply to PostgreSQL"
 // +kubebuilder:validation:XValidation:rule="!has(self.mysql) || self.engine in ['MySQL', 'MariaDB']",message="mysql settings only apply to MySQL and MariaDB"
 // +kubebuilder:validation:XValidation:rule="!has(self.mysql) || !has(self.mysql.passwordPlugin) || self.engine == 'MariaDB'",message="passwordPlugin only applies to MariaDB"
+// +kubebuilder:validation:XValidation:rule="!has(self.mongodb) || self.engine in ['MongoDB', 'AmazonDocumentDB', 'AzureDocumentDB']",message="mongodb settings only apply to MongoDB, AmazonDocumentDB and AzureDocumentDB"
+// +kubebuilder:validation:XValidation:rule="!has(self.mongodb) || !has(self.mongodb.srv) || !self.mongodb.srv || (size(self.endpoints) == 1 && !has(self.endpoints[0].port))",message="srv needs exactly one endpoint without a port"
+// +kubebuilder:validation:XValidation:rule="!(self.engine in ['AmazonDocumentDB', 'AzureDocumentDB', 'CosmosDB']) || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="this engine does not support MTLS"
 // +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure != 'DisableTLS' || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="MTLS cannot be used when TLS is disabled"
 type DatabaseServerSpec struct {
-	// engine run by the server.
+	// engine run by the server. AmazonDocumentDB, AzureDocumentDB and CosmosDB are experimental.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="engine is immutable"
 	// +required
 	Engine Engine `json:"engine"`
 
 	// endpoints of the server. On Redis and Valkey, list every node, including replicas, because each
-	// node has its own users. The other engines accept one endpoint.
+	// node has its own users. On MongoDB and Amazon DocumentDB, list some members of the replica set.
+	// The other engines accept one endpoint.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
@@ -192,6 +212,10 @@ type DatabaseServerSpec struct {
 	// mysql holds settings that only apply to MySQL and MariaDB.
 	// +optional
 	MySQL *MySQLServer `json:"mysql,omitempty"`
+
+	// mongodb holds settings that only apply to MongoDB, Amazon DocumentDB and Azure DocumentDB.
+	// +optional
+	MongoDB *MongoDBServer `json:"mongodb,omitempty"`
 }
 
 // DatabaseServerStatus defines the observed state of a server.

@@ -78,9 +78,10 @@ spec:
                     - name
                     type: object
                   username:
-                    description: username of the admin account. No DatabaseUser may
-                      use this name with MTLS.
-                    maxLength: 63
+                    description: |-
+                      username of the admin account. No DatabaseUser may use this name with MTLS. On MongoDB with MTLS,
+                      it is the whole subject of the certificate, such as CN=operator,O=example.
+                    maxLength: 512
                     minLength: 1
                     type: string
                 required:
@@ -182,7 +183,8 @@ spec:
               endpoints:
                 description: |-
                   endpoints of the server. On Redis and Valkey, list every node, including replicas, because each
-                  node has its own users. The other engines accept one endpoint.
+                  node has its own users. On MongoDB and Amazon DocumentDB, list some members of the replica set.
+                  The other engines accept one endpoint.
                 items:
                   description: Endpoint is a network address of a server.
                   properties:
@@ -207,7 +209,8 @@ spec:
                 type: array
                 x-kubernetes-list-type: atomic
               engine:
-                description: engine run by the server.
+                description: engine run by the server. AmazonDocumentDB, AzureDocumentDB
+                  and CosmosDB are experimental.
                 enum:
                 - PostgreSQL
                 - MySQL
@@ -215,10 +218,31 @@ spec:
                 - Redis
                 - Valkey
                 - OpenSearch
+                - MongoDB
+                - AmazonDocumentDB
+                - AzureDocumentDB
+                - CosmosDB
                 type: string
                 x-kubernetes-validations:
                 - message: engine is immutable
                   rule: self == oldSelf
+              mongodb:
+                description: mongodb holds settings that only apply to MongoDB, Amazon
+                  DocumentDB and Azure DocumentDB.
+                properties:
+                  replicaSet:
+                    description: replicaSet is the name of the replica set. Clients
+                      then find all of its members.
+                    maxLength: 128
+                    minLength: 1
+                    pattern: ^[A-Za-z0-9_.-]+$
+                    type: string
+                  srv:
+                    description: |-
+                      srv is set when the endpoint is a name to look up in DNS, as in addresses that start with
+                      mongodb+srv.
+                    type: boolean
+                type: object
               mysql:
                 description: mysql holds settings that only apply to MySQL and MariaDB.
                 properties:
@@ -303,7 +327,8 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: this engine accepts exactly one endpoint
-              rule: size(self.endpoints) == 1 || self.engine in ['Redis', 'Valkey']
+              rule: size(self.endpoints) == 1 || self.engine in ['Redis', 'Valkey',
+                'MongoDB', 'AmazonDocumentDB']
             - message: postgresql settings only apply to PostgreSQL
               rule: '!has(self.postgresql) || self.engine == ''PostgreSQL'''
             - message: mysql settings only apply to MySQL and MariaDB
@@ -311,6 +336,17 @@ spec:
             - message: passwordPlugin only applies to MariaDB
               rule: '!has(self.mysql) || !has(self.mysql.passwordPlugin) || self.engine
                 == ''MariaDB'''
+            - message: mongodb settings only apply to MongoDB, AmazonDocumentDB and
+                AzureDocumentDB
+              rule: '!has(self.mongodb) || self.engine in [''MongoDB'', ''AmazonDocumentDB'',
+                ''AzureDocumentDB'']'
+            - message: srv needs exactly one endpoint without a port
+              rule: '!has(self.mongodb) || !has(self.mongodb.srv) || !self.mongodb.srv
+                || (size(self.endpoints) == 1 && !has(self.endpoints[0].port))'
+            - message: this engine does not support MTLS
+              rule: '!(self.engine in [''AmazonDocumentDB'', ''AzureDocumentDB'',
+                ''CosmosDB'']) || (self.admin.authMethod != ''MTLS'' && !self.authMethods.exists(m,
+                m == ''MTLS''))'
             - message: MTLS cannot be used when TLS is disabled
               rule: '!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure
                 != ''DisableTLS'' || (self.admin.authMethod != ''MTLS'' && !self.authMethods.exists(m,

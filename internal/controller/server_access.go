@@ -160,6 +160,9 @@ func (r *ServerAccess) engineConfig(
 	if spec.PostgreSQL != nil && spec.PostgreSQL.MaintenanceDatabase != "" {
 		cfg.MaintenanceDatabase = spec.PostgreSQL.MaintenanceDatabase
 	}
+	if spec.MongoDB != nil {
+		cfg.ReplicaSet, cfg.SRV = spec.MongoDB.ReplicaSet, spec.MongoDB.SRV
+	}
 	for _, e := range spec.Endpoints {
 		endpoint := engine.Endpoint{Host: e.Host}
 		if e.Port != nil {

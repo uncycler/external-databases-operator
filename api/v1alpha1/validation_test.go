@@ -98,6 +98,10 @@ func newDatabase(mutate func(*Database)) *Database {
 	return d
 }
 
+func throughput(manual, autoscaleMax *int64) *CosmosDBDatabase {
+	return &CosmosDBDatabase{Throughput: &CosmosDBThroughput{Manual: manual, AutoscaleMax: autoscaleMax}}
+}
+
 func newUser(mutate func(*DatabaseUserSpec)) *DatabaseUser {
 	u := &DatabaseUser{ObjectMeta: meta(), Spec: DatabaseUserSpec{ServerRef: ServerReference{Name: "pg"}}}
 	mutate(&u.Spec)
@@ -169,6 +173,31 @@ var _ = Describe("DatabaseServer", func() {
 		}, "exactly one endpoint"),
 		Entry("several Redis nodes", func(s *DatabaseServerSpec) {
 			s.Engine, s.Endpoints = EngineRedis, []Endpoint{{Host: "a"}, {Host: "b"}}
+		}, ""),
+		Entry("several MongoDB members with a replica set", func(s *DatabaseServerSpec) {
+			s.Engine, s.Endpoints = EngineMongoDB, []Endpoint{{Host: "a"}, {Host: "b"}}
+			s.MongoDB = &MongoDBServer{ReplicaSet: "rs0"}
+			s.Admin.Username = "CN=operator,OU=databases,O=A company with a rather long name,L=Paris,C=FR"
+		}, ""),
+		Entry("MongoDB with a DNS record", func(s *DatabaseServerSpec) {
+			s.Engine, s.MongoDB = EngineMongoDB, &MongoDBServer{SRV: true}
+		}, ""),
+		Entry("MongoDB with a DNS record and a port", func(s *DatabaseServerSpec) {
+			s.Engine, s.MongoDB = EngineMongoDB, &MongoDBServer{SRV: true}
+			s.Endpoints[0].Port = new(int32(27017))
+		}, "without a port"),
+		Entry("MongoDB settings on PostgreSQL", func(s *DatabaseServerSpec) { s.MongoDB = &MongoDBServer{} },
+			"mongodb settings only apply"),
+		Entry("MongoDB settings on Cosmos DB", func(s *DatabaseServerSpec) {
+			s.Engine, s.MongoDB, s.AuthMethods = EngineCosmosDB, &MongoDBServer{}, []AuthMethod{AuthMethodPassword}
+		}, "mongodb settings only apply"),
+		Entry("certificates on Amazon DocumentDB", func(s *DatabaseServerSpec) { s.Engine = EngineAmazonDocumentDB },
+			"does not support MTLS"),
+		Entry("an admin certificate on Azure DocumentDB", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods, s.Admin.AuthMethod = EngineAzureDocumentDB, []AuthMethod{AuthMethodPassword}, AuthMethodMTLS
+		}, "does not support MTLS"),
+		Entry("passwords on Cosmos DB", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods = EngineCosmosDB, []AuthMethod{AuthMethodPassword}
 		}, ""),
 		Entry("password plugin on MySQL", func(s *DatabaseServerSpec) {
 			s.Engine, s.MySQL = EngineMySQL, &MySQLServer{PasswordPlugin: MariaDBNative}
@@ -265,6 +294,19 @@ var _ = Describe("Database", func() {
 		Entry("quote in a collation", func(d *Database) { d.Spec.MySQL = &MySQLDatabase{Collation: "a'"} }, "should match"),
 		Entry("settings of two engines", func(d *Database) {
 			d.Spec.MySQL, d.Spec.PostgreSQL = &MySQLDatabase{}, &PostgreSQLDatabase{}
+		}, "only one engine block"),
+		Entry("autoscale", func(d *Database) { d.Spec.CosmosDB = throughput(nil, new(int64(4000))) }, ""),
+		Entry("manual throughput", func(d *Database) { d.Spec.CosmosDB = throughput(new(int64(400)), nil) }, ""),
+		Entry("both kinds of throughput", func(d *Database) {
+			d.Spec.CosmosDB = throughput(new(int64(400)), new(int64(4000)))
+		}, "either manual or autoscaleMax"),
+		Entry("no throughput value", func(d *Database) { d.Spec.CosmosDB = throughput(nil, nil) }, "either manual or autoscaleMax"),
+		Entry("too little throughput", func(d *Database) { d.Spec.CosmosDB = throughput(new(int64(300)), nil) }, "greater than or equal to 400"),
+		Entry("autoscale between two steps", func(d *Database) {
+			d.Spec.CosmosDB = throughput(nil, new(int64(1500)))
+		}, "multiple of 1000"),
+		Entry("settings of MySQL and Cosmos DB", func(d *Database) {
+			d.Spec.MySQL, d.Spec.CosmosDB = &MySQLDatabase{}, &CosmosDBDatabase{}
 		}, "only one engine block"),
 		Entry("reserved schema", func(d *Database) {
 			d.Spec.PostgreSQL = &PostgreSQLDatabase{Schemas: []string{"pg_app"}}
@@ -437,6 +479,21 @@ var _ = Describe("DatabaseUser", func() {
 		Entry("every OpenSearch cluster permission", func(u *DatabaseUserSpec) {
 			u.OpenSearch = &OpenSearchUser{ClusterPermissions: []OpenSearchAction{"*"}}
 		}, "should match"),
+		Entry("MongoDB permissions", func(u *DatabaseUserSpec) {
+			u.MongoDB = &MongoDBUser{
+				Roles:      []MongoDBRole{{Role: "read", Database: "catalog"}},
+				Privileges: []MongoDBPrivilege{{Database: shopName, Collection: "orders", Actions: []MongoDBAction{"find"}}},
+			}
+		}, ""),
+		Entry("MongoDB user administration", func(u *DatabaseUserSpec) {
+			u.MongoDB = &MongoDBUser{Privileges: []MongoDBPrivilege{{Database: shopName, Actions: []MongoDBAction{"createUser"}}}}
+		}, "Unsupported value"),
+		Entry("MongoDB privilege on every database", func(u *DatabaseUserSpec) {
+			u.MongoDB = &MongoDBUser{Privileges: []MongoDBPrivilege{{Actions: []MongoDBAction{"find"}}}}
+		}, "at least 1 char"),
+		Entry("settings of MySQL and MongoDB", func(u *DatabaseUserSpec) {
+			u.MySQL, u.MongoDB = &MySQLUser{}, &MongoDBUser{}
+		}, "only one engine block"),
 		Entry("server privilege", func(u *DatabaseUserSpec) {
 			u.MySQL = &MySQLUser{Grants: []MySQLGrant{{
 				DatabaseRef: DatabaseReference{Name: shopName}, Privileges: []MySQLPrivilege{"SUPER"},

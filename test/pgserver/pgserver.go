@@ -246,14 +246,14 @@ func (ca *CA) KeyPEM() ([]byte, error) {
 }
 
 // Issue returns a PEM certificate and key, valid for clients and for a server with that host name.
-func (ca *CA) Issue(commonName string) (cert, key []byte, err error) {
+func (ca *CA) Issue(commonName string, organization ...string) (cert, key []byte, err error) {
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
 		SerialNumber: big.NewInt(time.Now().UnixNano()),
-		Subject:      pkix.Name{CommonName: commonName},
+		Subject:      pkix.Name{CommonName: commonName, Organization: organization},
 		DNSNames:     []string{commonName},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(24 * time.Hour),

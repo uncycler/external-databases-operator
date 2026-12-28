@@ -50,7 +50,7 @@ const (
 )
 
 // Engine is a supported database engine.
-// +kubebuilder:validation:Enum=PostgreSQL;MySQL;MariaDB;Redis;Valkey;OpenSearch
+// +kubebuilder:validation:Enum=PostgreSQL;MySQL;MariaDB;Redis;Valkey;OpenSearch;MongoDB;AmazonDocumentDB;AzureDocumentDB;CosmosDB
 type Engine string
 
 const (
@@ -60,6 +60,13 @@ const (
 	EngineRedis      Engine = "Redis"
 	EngineValkey     Engine = "Valkey"
 	EngineOpenSearch Engine = "OpenSearch"
+	EngineMongoDB    Engine = "MongoDB"
+	// EngineAmazonDocumentDB is Amazon DocumentDB. It is experimental.
+	EngineAmazonDocumentDB Engine = "AmazonDocumentDB"
+	// EngineAzureDocumentDB is Azure DocumentDB, once called Cosmos DB for MongoDB vCore. It is experimental.
+	EngineAzureDocumentDB Engine = "AzureDocumentDB"
+	// EngineCosmosDB is Azure Cosmos DB for MongoDB with request units. It is experimental.
+	EngineCosmosDB Engine = "CosmosDB"
 )
 
 // AuthMethod is a way of authenticating to a server.

@@ -126,6 +126,37 @@ spec:
                 x-kubernetes-validations:
                 - message: set names, selector or both
                   rule: has(self.names) || has(self.selector)
+              cosmosdb:
+                description: cosmosdb holds settings that only apply to Azure Cosmos
+                  DB.
+                properties:
+                  throughput:
+                    description: |-
+                      throughput shared by the collections of the database. It can only be added when the database is
+                      created. Without it, the operator never changes the throughput.
+                    properties:
+                      autoscaleMax:
+                        description: |-
+                          autoscaleMax is the most that Cosmos DB scales up to. It never scales below a tenth of it. At least
+                          1000, in steps of 1000.
+                        format: int64
+                        maximum: 1000000
+                        minimum: 1000
+                        multipleOf: 1000
+                        type: integer
+                      manual:
+                        description: manual is a fixed throughput. At least 400, in
+                          steps of 100.
+                        format: int64
+                        maximum: 1000000
+                        minimum: 400
+                        multipleOf: 100
+                        type: integer
+                    type: object
+                    x-kubernetes-validations:
+                    - message: set either manual or autoscaleMax
+                      rule: has(self.manual) != has(self.autoscaleMax)
+                type: object
               deletionPolicy:
                 default: Retain
                 description: deletionPolicy decides whether the database and its data
@@ -251,7 +282,8 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: only one engine block is allowed
-              rule: '!(has(self.postgresql) && has(self.mysql))'
+              rule: '[has(self.postgresql), has(self.mysql), has(self.cosmosdb)].filter(b,
+                b).size() <= 1'
             - message: name is immutable
               rule: has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name
                 == oldSelf.name)

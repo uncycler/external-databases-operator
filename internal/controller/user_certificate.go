@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"fmt"
 	"slices"
 	"time"
@@ -31,6 +32,7 @@ import (
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 	"github.com/uncycler/external-databases-operator/internal/ca"
+	"github.com/uncycler/external-databases-operator/internal/engine"
 )
 
 const (
@@ -53,11 +55,19 @@ func currentCertificate(secret *corev1.Secret) *tls.Certificate {
 	return &pair
 }
 
+// certificateSubject returns what goes into the certificate of a user.
+func certificateSubject(username string, kind externaldatabasesv1alpha1.Engine) pkix.Name {
+	if kind == externaldatabasesv1alpha1.EngineMongoDB {
+		return engine.MongoDBSubject(username)
+	}
+	return pkix.Name{CommonName: username}
+}
+
 // certificateValid reports whether a certificate can still be used, and needs no renewal yet.
 func certificateValid(
-	cert *x509.Certificate, username string, authority *ca.Authority, lifetime time.Duration, now time.Time,
+	cert *x509.Certificate, subject pkix.Name, authority *ca.Authority, lifetime time.Duration, now time.Time,
 ) bool {
-	return cert.Subject.CommonName == username &&
+	return cert.Subject.String() == subject.String() &&
 		cert.CheckSignatureFrom(authority.Certificate) == nil &&
 		ca.Lifetime(cert) <= lifetime &&
 		now.Before(ca.RenewAt(cert))
@@ -73,8 +83,10 @@ func certificateLifetime(user *externaldatabasesv1alpha1.DatabaseUser) time.Dura
 // addFormats adds the certificate in the formats the user asked for.
 func addFormats(
 	data map[string][]byte, formats []externaldatabasesv1alpha1.SecretFormat, pair *tls.Certificate, existing *corev1.Secret,
+	kind externaldatabasesv1alpha1.Engine,
 ) error {
-	if slices.Contains(formats, externaldatabasesv1alpha1.SecretFormatCombinedPEM) {
+	// The clients of MongoDB accept nothing else.
+	if kind == externaldatabasesv1alpha1.EngineMongoDB || slices.Contains(formats, externaldatabasesv1alpha1.SecretFormatCombinedPEM) {
 		data[keyCombinedPEM] = slices.Concat(data[corev1.TLSCertKey], data[corev1.TLSPrivateKeyKey])
 	}
 	if !slices.Contains(formats, externaldatabasesv1alpha1.SecretFormatPKCS12) {
@@ -111,7 +123,7 @@ func (r *userManager) checkSharedNames(
 	name := username(user, server.spec.Engine)
 	usesMTLS := method == externaldatabasesv1alpha1.AuthMethodMTLS
 	if usesMTLS {
-		if err := r.checkAdminNames(ctx, name); err != nil {
+		if err := r.checkAdminNames(ctx, name, certificateSubject(name, server.spec.Engine).String()); err != nil {
 			return err
 		}
 	}
@@ -161,7 +173,9 @@ func comesFirst(a, b *externaldatabasesv1alpha1.DatabaseUser, name string) bool 
 	return a.UID < b.UID
 }
 
-func (r *userManager) checkAdminNames(ctx context.Context, name string) error {
+// checkAdminNames compares the names of admin accounts with that of a user, and with the subject of its
+// certificate, which is how MongoDB names an admin.
+func (r *userManager) checkAdminNames(ctx context.Context, name, subject string) error {
 	refuse := func(kind string, obj client.Object) error {
 		return problemf(reasonUsernameConflict,
 			"%q is the admin account of %s, and a certificate with this name could open it", name, describe(kind, obj))
@@ -171,7 +185,7 @@ func (r *userManager) checkAdminNames(ctx context.Context, name string) error {
 		return err
 	}
 	for i := range servers.Items {
-		if servers.Items[i].Spec.Admin.Username == name {
+		if slices.Contains([]string{name, subject}, servers.Items[i].Spec.Admin.Username) {
 			return refuse(kindDatabaseServer, &servers.Items[i])
 		}
 	}
@@ -180,7 +194,7 @@ func (r *userManager) checkAdminNames(ctx context.Context, name string) error {
 		return err
 	}
 	for i := range clusterServers.Items {
-		if clusterServers.Items[i].Spec.Admin.Username == name {
+		if slices.Contains([]string{name, subject}, clusterServers.Items[i].Spec.Admin.Username) {
 			return refuse(kindClusterDatabaseServer, &clusterServers.Items[i])
 		}
 	}
