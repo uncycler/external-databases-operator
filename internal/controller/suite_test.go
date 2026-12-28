@@ -35,6 +35,7 @@ import (
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 	"github.com/uncycler/external-databases-operator/test/mysqlserver"
+	"github.com/uncycler/external-databases-operator/test/opensearchserver"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
 	"github.com/uncycler/external-databases-operator/test/redisserver"
 	// +kubebuilder:scaffold:imports
@@ -54,6 +55,7 @@ var (
 	maria     *mysqlserver.Server
 
 	redisServer, valkeyServer *redisserver.Server
+	searchServer              *opensearchserver.Server
 )
 
 func TestControllers(t *testing.T) {
@@ -80,6 +82,7 @@ var _ = BeforeSuite(func() {
 	servers.Go(func() (err error) { maria, err = mysqlserver.Start(serversCtx, "mariadb:11.4"); return err })
 	servers.Go(func() (err error) { redisServer, err = redisserver.Start(serversCtx, "redis:8.12"); return err })
 	servers.Go(func() (err error) { valkeyServer, err = redisserver.Start(serversCtx, "valkey/valkey:9.2"); return err })
+	servers.Go(func() (err error) { searchServer, err = opensearchserver.Start(serversCtx, "3"); return err })
 	Expect(servers.Wait()).To(Succeed())
 
 	By("bootstrapping test environment")
@@ -118,6 +121,9 @@ var _ = AfterSuite(func() {
 		if server != nil {
 			Expect(server.Stop()).To(Succeed())
 		}
+	}
+	if searchServer != nil {
+		Expect(searchServer.Stop()).To(Succeed())
 	}
 	Expect(testEnv.Stop()).To(Succeed())
 })

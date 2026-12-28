@@ -214,6 +214,7 @@ spec:
                 - MariaDB
                 - Redis
                 - Valkey
+                - OpenSearch
                 type: string
                 x-kubernetes-validations:
                 - message: engine is immutable

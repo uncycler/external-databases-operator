@@ -50,7 +50,7 @@ const (
 )
 
 // Engine is a supported database engine.
-// +kubebuilder:validation:Enum=PostgreSQL;MySQL;MariaDB;Redis;Valkey
+// +kubebuilder:validation:Enum=PostgreSQL;MySQL;MariaDB;Redis;Valkey;OpenSearch
 type Engine string
 
 const (
@@ -59,6 +59,7 @@ const (
 	EngineMariaDB    Engine = "MariaDB"
 	EngineRedis      Engine = "Redis"
 	EngineValkey     Engine = "Valkey"
+	EngineOpenSearch Engine = "OpenSearch"
 )
 
 // AuthMethod is a way of authenticating to a server.

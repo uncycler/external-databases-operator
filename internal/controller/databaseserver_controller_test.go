@@ -32,6 +32,7 @@ import (
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 	"github.com/uncycler/external-databases-operator/internal/engine/mysql"
+	"github.com/uncycler/external-databases-operator/internal/engine/opensearch"
 	"github.com/uncycler/external-databases-operator/internal/engine/postgresql"
 	"github.com/uncycler/external-databases-operator/internal/engine/redis"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
@@ -48,6 +49,7 @@ func testAccess(operatorNamespace string) ServerAccess {
 			externaldatabasesv1alpha1.EngineMariaDB:    mysql.Engine{MariaDB: true},
 			externaldatabasesv1alpha1.EngineRedis:      redis.Engine{},
 			externaldatabasesv1alpha1.EngineValkey:     redis.Engine{Valkey: true},
+			externaldatabasesv1alpha1.EngineOpenSearch: opensearch.Engine{},
 		},
 		OperatorNamespace: operatorNamespace,
 	}

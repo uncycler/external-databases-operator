@@ -230,6 +230,79 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                 type: object
+              opensearch:
+                description: opensearch holds OpenSearch permissions.
+                properties:
+                  clusterPermissions:
+                    description: clusterPermissions are native permissions or action
+                      groups on the whole cluster.
+                    items:
+                      description: OpenSearchAction is a permission or an action group,
+                        such as indices:data/read/search or crud.
+                      maxLength: 255
+                      minLength: 1
+                      pattern: ^[A-Za-z][A-Za-z0-9_:/*\[\]-]*$
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                    x-kubernetes-validations:
+                    - message: permissions to administer the cluster's users are not
+                        allowed
+                      rule: self.all(p, !p.startsWith('restapi:') && !(p in ['unlimited',
+                        'UNLIMITED']))
+                  indices:
+                    description: indices the user has access to.
+                    items:
+                      description: OpenSearchIndexGrant gives access to some indices.
+                      properties:
+                        access:
+                          description: |-
+                            access is the permission preset. ReadOnly reads documents, ReadWrite also changes them, and Owner can
+                            also create, configure and delete the indices.
+                          enum:
+                          - ReadOnly
+                          - ReadWrite
+                          - Owner
+                          type: string
+                        actions:
+                          description: actions are native permissions or action groups,
+                            added to the preset.
+                          items:
+                            description: OpenSearchAction is a permission or an action
+                              group, such as indices:data/read/search or crud.
+                            maxLength: 255
+                            minLength: 1
+                            pattern: ^[A-Za-z][A-Za-z0-9_:/*\[\]-]*$
+                            type: string
+                          maxItems: 64
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        patterns:
+                          description: patterns of the index names. Every index matches
+                            *.
+                          items:
+                            description: OpenSearchPattern is a pattern of index names,
+                              such as shop-*.
+                            maxLength: 255
+                            minLength: 1
+                            pattern: ^[a-z0-9_.*?][a-z0-9_.*?+-]*$
+                            type: string
+                          maxItems: 64
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - patterns
+                      type: object
+                      x-kubernetes-validations:
+                      - message: set access, actions or both
+                        rule: has(self.access) || has(self.actions)
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               passwordRotation:
                 description: passwordRotation changes the password on a schedule.
                   Only used with Password.
@@ -515,7 +588,7 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: only one engine block is allowed
-              rule: '[has(self.postgresql), has(self.mysql), has(self.redis)].filter(b,
+              rule: '[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch)].filter(b,
                 b).size() <= 1'
           status:
             description: status defines the observed state of DatabaseUser

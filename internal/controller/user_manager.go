@@ -136,7 +136,8 @@ func (r *userManager) ensure(
 		return renewAt, err
 	}
 	if err := checkEngineBlocks(server.spec.Engine, postgreSQLBlock(user.Spec.PostgreSQL != nil),
-		mySQLBlock(user.Spec.MySQL != nil), redisBlock(user.Spec.Redis != nil)); err != nil {
+		mySQLBlock(user.Spec.MySQL != nil), redisBlock(user.Spec.Redis != nil),
+		openSearchBlock(user.Spec.OpenSearch != nil)); err != nil {
 		return renewAt, err
 	}
 	if limit := maxUsername(server.spec.Engine); len(user.Spec.Username) > limit {
@@ -444,6 +445,14 @@ func (r *userManager) desiredUser(
 		desired.Redis = &engine.RedisAccess{
 			Level: accessLevels[redis.Access], Keys: toStrings(redis.Keys),
 			Channels: toStrings(redis.Channels), Commands: toStrings(redis.Commands),
+		}
+	}
+	if search := user.Spec.OpenSearch; search != nil {
+		desired.OpenSearch = &engine.OpenSearchAccess{ClusterPermissions: toStrings(search.ClusterPermissions)}
+		for _, grant := range search.Indices {
+			desired.OpenSearch.Indices = append(desired.OpenSearch.Indices, engine.OpenSearchIndexGrant{
+				Patterns: toStrings(grant.Patterns), Level: accessLevels[grant.Access], Actions: toStrings(grant.Actions),
+			})
 		}
 	}
 	if user.Spec.MySQL != nil {

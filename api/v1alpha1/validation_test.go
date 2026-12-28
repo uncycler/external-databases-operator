@@ -419,6 +419,24 @@ var _ = Describe("DatabaseUser", func() {
 		Entry("every Redis command", func(u *DatabaseUserSpec) {
 			u.Redis = &RedisUser{Access: AccessOwner, Keys: []RedisPattern{"a"}, Commands: []RedisCommandRule{"+@all"}}
 		}, "name the commands instead"),
+		Entry("OpenSearch permissions", func(u *DatabaseUserSpec) {
+			u.OpenSearch = &OpenSearchUser{
+				Indices: []OpenSearchIndexGrant{
+					{Patterns: []OpenSearchPattern{"shop-*", ".hidden"}, Access: AccessReadWrite},
+					{Patterns: []OpenSearchPattern{"*"}, Actions: []OpenSearchAction{"indices:data/read/search*", "crud"}},
+				},
+				ClusterPermissions: []OpenSearchAction{"cluster:monitor/state"},
+			}
+		}, ""),
+		Entry("OpenSearch grant of nothing", func(u *DatabaseUserSpec) {
+			u.OpenSearch = &OpenSearchUser{Indices: []OpenSearchIndexGrant{{Patterns: []OpenSearchPattern{"a"}}}}
+		}, "set access, actions or both"),
+		Entry("OpenSearch user administration", func(u *DatabaseUserSpec) {
+			u.OpenSearch = &OpenSearchUser{ClusterPermissions: []OpenSearchAction{"restapi:admin/roles"}}
+		}, "not allowed"),
+		Entry("every OpenSearch cluster permission", func(u *DatabaseUserSpec) {
+			u.OpenSearch = &OpenSearchUser{ClusterPermissions: []OpenSearchAction{"*"}}
+		}, "should match"),
 		Entry("server privilege", func(u *DatabaseUserSpec) {
 			u.MySQL = &MySQLUser{Grants: []MySQLGrant{{
 				DatabaseRef: DatabaseReference{Name: shopName}, Privileges: []MySQLPrivilege{"SUPER"},

@@ -266,8 +266,59 @@ type RedisUser struct {
 	Commands []RedisCommandRule `json:"commands,omitempty"`
 }
 
+// OpenSearchPattern is a pattern of index names, such as shop-*.
+// +kubebuilder:validation:MinLength=1
+// +kubebuilder:validation:MaxLength=255
+// +kubebuilder:validation:Pattern=`^[a-z0-9_.*?][a-z0-9_.*?+-]*$`
+type OpenSearchPattern string
+
+// OpenSearchAction is a permission or an action group, such as indices:data/read/search or crud.
+// +kubebuilder:validation:MinLength=1
+// +kubebuilder:validation:MaxLength=255
+// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_:/*\[\]-]*$`
+type OpenSearchAction string
+
+// OpenSearchIndexGrant gives access to some indices.
+// +kubebuilder:validation:XValidation:rule="has(self.access) || has(self.actions)",message="set access, actions or both"
+type OpenSearchIndexGrant struct {
+	// patterns of the index names. Every index matches *.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	// +required
+	Patterns []OpenSearchPattern `json:"patterns"`
+
+	// access is the permission preset. ReadOnly reads documents, ReadWrite also changes them, and Owner can
+	// also create, configure and delete the indices.
+	// +optional
+	Access AccessLevel `json:"access,omitempty"`
+
+	// actions are native permissions or action groups, added to the preset.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	// +optional
+	Actions []OpenSearchAction `json:"actions,omitempty"`
+}
+
+// OpenSearchUser holds OpenSearch permissions.
+type OpenSearchUser struct {
+	// indices the user has access to.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Indices []OpenSearchIndexGrant `json:"indices,omitempty"`
+
+	// clusterPermissions are native permissions or action groups on the whole cluster.
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:XValidation:rule="self.all(p, !p.startsWith('restapi:') && !(p in ['unlimited', 'UNLIMITED']))",message="permissions to administer the cluster's users are not allowed"
+	// +listType=set
+	// +optional
+	ClusterPermissions []OpenSearchAction `json:"clusterPermissions,omitempty"`
+}
+
 // DatabaseUserSpec defines a user, its permissions and its credentials.
-// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis)].filter(b, b).size() <= 1",message="only one engine block is allowed"
+// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch)].filter(b, b).size() <= 1",message="only one engine block is allowed"
 type DatabaseUserSpec struct {
 	// serverRef is the server that holds the user.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="serverRef is immutable"
@@ -319,6 +370,10 @@ type DatabaseUserSpec struct {
 	// redis holds Redis and Valkey permissions.
 	// +optional
 	Redis *RedisUser `json:"redis,omitempty"`
+
+	// opensearch holds OpenSearch permissions.
+	// +optional
+	OpenSearch *OpenSearchUser `json:"opensearch,omitempty"`
 
 	// secret configures the generated Secret.
 	// +optional

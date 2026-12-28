@@ -32,6 +32,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/uncycler/external-databases-operator/test/mysqlserver"
+	"github.com/uncycler/external-databases-operator/test/opensearchserver"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
 	"github.com/uncycler/external-databases-operator/test/redisserver"
 	"github.com/uncycler/external-databases-operator/test/utils"
@@ -758,6 +759,134 @@ spec:
 			Expect(run("logs", "client", "-n", ns)).To(ContainSubstring(ns + "-app"))
 			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
 			run("delete", "databaseserver", "redis", "-n", ns, "--timeout=1m")
+		})
+
+		It("should let a pod log in to OpenSearch with a client certificate, as in the guide", func() {
+			run := func(args ...string) string {
+				GinkgoHelper()
+				output, err := utils.Run(exec.Command("kubectl", args...))
+				Expect(err).NotTo(HaveOccurred())
+				return output
+			}
+			apply := func(manifest string) {
+				GinkgoHelper()
+				cmd := exec.Command("kubectl", "apply", "-f", "-")
+				cmd.Stdin = strings.NewReader(manifest)
+				_, err := utils.Run(cmd)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			const ns = "e2e-opensearch"
+			run("create", "namespace", ns)
+			DeferCleanup(func() {
+				_, _ = utils.Run(exec.Command("kubectl", "delete", "namespace", ns, "--ignore-not-found", "--wait=false"))
+			})
+
+			By("running a server that trusts the CA published by the operator")
+			clientCA := run("get", "configmap", "external-databases-operator-client-ca", "-n", namespace,
+				"-o", `jsonpath={.data.ca\.crt}`)
+			serverCA, err := pgserver.NewCA()
+			Expect(err).NotTo(HaveOccurred())
+			cert, key, err := serverCA.Issue("search." + ns + ".svc")
+			Expect(err).NotTo(HaveOccurred())
+			key, err = opensearchserver.PKCS8(key)
+			Expect(err).NotTo(HaveOccurred())
+			run("create", "secret", "generic", "certs", "-n", ns, "--from-literal=ca.crt="+clientCA,
+				"--from-literal=server.crt="+string(cert), "--from-literal=server.key="+string(key))
+			run("create", "configmap", "server-ca", "-n", ns, "--from-literal=ca.crt="+string(serverCA.PEM))
+			run("create", "secret", "generic", "admin", "-n", ns, "--from-literal=password="+opensearchserver.Password)
+			files, err := opensearchserver.SecurityFiles()
+			Expect(err).NotTo(HaveOccurred())
+			files["opensearch.yml"] = opensearchserver.Settings
+			settings := []string{"create", "secret", "generic", "settings", "-n", ns}
+			mounts := ""
+			for name, content := range files {
+				settings = append(settings, "--from-literal="+name+"="+content)
+				path := "/usr/share/opensearch/config/"
+				if name != "opensearch.yml" {
+					path += "opensearch-security/"
+				}
+				mounts += "\n        - {name: settings, mountPath: " + path + name + ", subPath: " + name + "}"
+			}
+			run(settings...)
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: search, namespace: ` + ns + `, labels: {app: search}}
+spec:
+  containers:
+    - name: search
+      image: opensearchproject/opensearch:3
+      env:
+        - {name: DISABLE_INSTALL_DEMO_CONFIG, value: "true"}
+        - {name: OPENSEARCH_JAVA_OPTS, value: "-Xms512m -Xmx512m"}
+      volumeMounts:
+        - {name: certs, mountPath: /usr/share/opensearch/config/certs}` + mounts + `
+      readinessProbe:
+        exec:
+          command: [sh, -c, "curl -skf -u ` + opensearchserver.AdminUser + `:` + opensearchserver.Password + ` https://localhost:9200/"]
+        timeoutSeconds: 5
+        periodSeconds: 3
+  volumes:
+    - {name: certs, secret: {secretName: certs}}
+    - {name: settings, secret: {secretName: settings}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: search, namespace: ` + ns + `}
+spec: {selector: {app: search}, ports: [{port: 9200}]}
+`)
+			run("wait", "pod/search", "-n", ns, "--for=condition=Ready", "--timeout=6m")
+			apply(`
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseServer
+metadata: {name: search, namespace: ` + ns + `}
+spec:
+  engine: OpenSearch
+  endpoints: [{host: search.` + ns + `.svc}]
+  tls: {caRef: {kind: ConfigMap, name: server-ca}}
+  admin: {username: ` + opensearchserver.AdminUser + `, authMethod: Password, secretRef: {name: admin}}
+  authMethods: [MTLS]
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseUser
+metadata: {name: app, namespace: ` + ns + `}
+spec:
+  serverRef: {name: search}
+  opensearch: {indices: [{patterns: ["shop-*"], access: Owner}]}
+`)
+			run("wait", "databaseuser/app", "-n", ns, "--for=condition=Ready", "--timeout=4m")
+
+			By("logging in from a pod")
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: ` + ns + `}
+spec:
+  restartPolicy: Never
+  securityContext: {runAsUser: 1000, runAsNonRoot: true, fsGroup: 1000}
+  containers:
+    - name: client
+      image: opensearchproject/opensearch:3
+      command:
+        - sh
+        - -ec
+        - |
+          request() {
+            path=$1; shift
+            curl -sS --fail-with-body "$(cat /credentials/uri)$path" --cacert /credentials/ca.crt \
+              --cert /credentials/tls.crt --key /credentials/tls.key "$@"
+          }
+          request /shop-orders/_doc/1?refresh=true -X PUT -H 'Content-Type: application/json' -d '{"total": 42}'
+          request /shop-orders/_search
+          request /_plugins/_security/authinfo
+      volumeMounts: [{name: credentials, mountPath: /credentials, readOnly: true}]
+  volumes: [{name: credentials, secret: {secretName: app, defaultMode: 0440}}]
+`)
+			run("wait", "pod/client", "-n", ns, "--for=jsonpath={.status.phase}=Succeeded", "--timeout=2m")
+			Expect(run("logs", "client", "-n", ns)).To(And(
+				ContainSubstring(`"total": 42`), ContainSubstring(`"user_name":"`+ns+`-app"`)))
+			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
+			run("delete", "databaseserver", "search", "-n", ns, "--timeout=1m")
 		})
 	})
 })

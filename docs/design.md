@@ -1,8 +1,8 @@
 # Design
 
 Status: agreed on 2026-12-28. For now, the operator manages databases and users on
-PostgreSQL, MySQL and MariaDB, and users on Redis and Valkey, with passwords or client
-certificates.
+PostgreSQL, MySQL and MariaDB, and users on Redis, Valkey and OpenSearch, with passwords
+or client certificates.
 
 ## Purpose
 
@@ -89,6 +89,9 @@ lost users at the next drift check and shows a warning in the status.
 
 Redis users get a preset on key patterns, never the commands that administer the server.
 
+On OpenSearch, a user is a role and a mapping with the same name, plus an internal user if it
+has a password. The operator reports other roles mapped to the user, but does not change them.
+
 ## Authentication
 
 A server lists its allowed methods in order of preference. A user gets the first
@@ -110,6 +113,8 @@ reports failures. It never falls back to a weaker method on its own.
   `tls-auth-clients-user`: Redis 8.6 or Valkey 9.0. Older releases get passwords only.
   They accept the certificate but use the `default` user, so the operator checks which
   user is logged in. It refuses certificates while `default` is open.
+- On OpenSearch, a user with a certificate has no internal user, because that would add a
+  password as another way in.
 - With AWS IAM, the operator configures the database user. IAM policies and pod
   identity belong to the platform team, and the application generates its token.
 
@@ -199,8 +204,9 @@ configurable too.
 
 On demand, by changing the value of the annotation
 `external-databases.mautadine.com/rotate-password`, or on a schedule that is off
-by default. MySQL, Redis and Valkey accept the old password for another hour. PostgreSQL, MariaDB and MongoDB cannot, so new
-connections may fail until the pod reads the updated Secret.
+by default. MySQL, Redis and Valkey accept the old password for another hour.
+PostgreSQL, MariaDB, OpenSearch and MongoDB cannot, so new connections may fail until the
+pod reads the updated Secret.
 
 ## Lifecycle
 
@@ -208,7 +214,7 @@ connections may fail until the pod reads the updated Secret.
 - **Proof of ownership:** the resource's ID is stored on the server, on PostgreSQL
   in the comment of the owner role, on MySQL and MariaDB in a small database named
   `external_databases_operator`, on Redis and Valkey in a rule of the user that allows
-  nothing. It is written before or with the object.
+  nothing, on OpenSearch in the description of the role. It is written before or with the object.
   Nothing without the right ID is ever changed or dropped, even if the status of
   the resource is lost or wrong.
 - **Drift:** permissions are checked every 10 minutes by default, configurable per

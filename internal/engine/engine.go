@@ -161,6 +161,20 @@ type RedisAccess struct {
 	Commands []string
 }
 
+// OpenSearchAccess is what a user may do on an OpenSearch cluster.
+type OpenSearchAccess struct {
+	Indices            []OpenSearchIndexGrant
+	ClusterPermissions []string
+}
+
+// OpenSearchIndexGrant gives access to the indices that match one of the patterns.
+type OpenSearchIndexGrant struct {
+	Patterns []string
+	// Level is AccessConnect when only the actions count.
+	Level   AccessLevel
+	Actions []string
+}
+
 // Credentials is what a user logs in with: a password or a certificate.
 type Credentials struct {
 	Password string
@@ -185,6 +199,7 @@ type User struct {
 	PostgreSQLMemberOf []string
 	MySQLGrants        []MySQLGrant
 	Redis              *RedisAccess
+	OpenSearch         *OpenSearchAccess
 }
 
 // UserState describes a user after EnsureUser.

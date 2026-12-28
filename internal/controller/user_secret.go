@@ -65,6 +65,7 @@ const (
 	postgresqlScheme = "postgresql"
 	mysqlScheme      = "mysql"
 	redisScheme      = "redis"
+	httpScheme       = "http"
 )
 
 // clientSettings is what differs between engines for clients.
@@ -82,6 +83,7 @@ var clientSettings = map[externaldatabasesv1alpha1.Engine]struct {
 	externaldatabasesv1alpha1.EngineMariaDB:    {name: "mariadb", scheme: mysqlScheme, port: 3306, databases: true},
 	externaldatabasesv1alpha1.EngineRedis:      {name: redisScheme, scheme: redisScheme, port: 6379, twoPasswords: true},
 	externaldatabasesv1alpha1.EngineValkey:     {name: "valkey", scheme: redisScheme, port: 6379, twoPasswords: true},
+	externaldatabasesv1alpha1.EngineOpenSearch: {name: "opensearch", scheme: httpScheme, port: 9200},
 }
 
 // generatedPassword matches what newPassword returns. Anything else in the Secret was put there by
@@ -157,8 +159,8 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 	if settings.databases {
 		uri.Path = "/" + cmp.Or(c.database, c.maintenance)
 	}
-	if settings.scheme == redisScheme && sslMode != "disable" {
-		uri.Scheme = "rediss"
+	if sslMode != "disable" && (settings.scheme == redisScheme || settings.scheme == httpScheme) {
+		uri.Scheme += "s"
 	}
 	if len(addresses) > 1 {
 		values["endpoints"] = strings.Join(addresses, ",")
