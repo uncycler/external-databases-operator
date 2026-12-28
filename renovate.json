@@ -1,0 +1,60 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":semanticCommits",
+    "helpers:pinGitHubActionDigests",
+    "docker:pinDigests",
+    "customManagers:makefileVersions"
+  ],
+  "osvVulnerabilityAlerts": true,
+  "separateMinorPatch": true,
+  "platformAutomerge": false,
+  "postUpdateOptions": ["gomodTidy"],
+  "customManagers": [
+    {
+      "description": "`make lint` builds golangci-lint a second time, with the version in this file.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.custom-gcl\\.yml$/"],
+      "matchStrings": ["(?:^|\\n)version: (?<currentValue>\\S+)"],
+      "depNameTemplate": "github.com/golangci/golangci-lint/v2",
+      "datasourceTemplate": "go"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Automerge fix releases once CI passes. The release age leaves time for a broken or compromised release to be pulled.",
+      "matchUpdateTypes": ["patch"],
+      "minimumReleaseAge": "3 days",
+      "automerge": true
+    },
+    {
+      "description": "Automerge rebuilt Docker base images, which carry OS security fixes.",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest"],
+      "automerge": true
+    },
+    {
+      "description": "Automerge security fixes that need a minor release. Majors are still reviewed by hand.",
+      "matchJsonata": ["isVulnerabilityAlert = true"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "Update Go everywhere at once: go.mod, the Dockerfile and the dev container.",
+      "matchPackageNames": ["go", "golang"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "groupName": "Go"
+    },
+    {
+      "description": "CI fails until `make manifests generate` is run on the branch, because the version is written in the generated files.",
+      "matchPackageNames": ["sigs.k8s.io/controller-tools"],
+      "automerge": false
+    },
+    {
+      "description": "The chart refers to the image of its own release.",
+      "matchPackageNames": ["docker.io/uncycler/external-databases-operator"],
+      "enabled": false
+    }
+  ]
+}
