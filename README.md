@@ -8,7 +8,6 @@ servers it does not run, and delivers credentials that pods can mount directly.
 > with passwords or client certificates (mTLS). Cloud identities at AWS and Azure, Amazon
 > DocumentDB, Azure DocumentDB, Azure Cosmos DB and Azure SQL Database are experimental. The API
 > can still change between releases.
-> Version 0.0.1 only has PostgreSQL.
 
 ## Goals
 
@@ -29,7 +28,7 @@ CRDs and cluster roles. Install the operator once per cluster.
 
 ```sh
 helm install external-databases-operator \
-  oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.1 \
+  oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.2 \
   --namespace external-databases-operator-system --create-namespace --wait
 ```
 
@@ -44,7 +43,7 @@ kubectl get pods -n external-databases-operator-system
 List every setting with its default value:
 
 ```sh
-helm show values oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.1
+helm show values oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.2
 ```
 
 Put your changes in a file, and add `--values values.yaml` to the install command.
