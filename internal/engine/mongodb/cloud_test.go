@@ -91,6 +91,8 @@ var cosmos = &cosmosSimulation{databases: map[string]bson.D{}}
 
 type cosmosSimulation struct {
 	sync.Mutex
+	// turn is held by the test that uses the simulation, since each version of MongoDB runs it.
+	turn      sync.Mutex
 	databases map[string]bson.D
 	log       []string
 }
@@ -237,6 +239,9 @@ func testAzureDocumentDB(f fixture) {
 }
 
 func testCosmosDB(f fixture) {
+	cosmos.turn.Lock()
+	defer cosmos.turn.Unlock()
+	cosmos.databases = map[string]bson.D{}
 	ctx := f.Context()
 	f.Engine = Engine{Product: CosmosDB}
 	_, err := f.EnsureUser(ctx, f.cfg, engine.User{Name: "x", ResourceID: "x"})

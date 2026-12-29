@@ -117,7 +117,12 @@ func Start(ctx context.Context, image string) (*Server, error) {
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        image,
 			ExposedPorts: []string{"27017/tcp"},
-			Env:          map[string]string{"MONGO_INITDB_ROOT_USERNAME": RootUser, "MONGO_INITDB_ROOT_PASSWORD": Password},
+			Env: map[string]string{
+				"MONGO_INITDB_ROOT_USERNAME": RootUser, "MONGO_INITDB_ROOT_PASSWORD": Password,
+				// MongoDB 8.0 and later refuse to start on Linux 6.19 to 7.0.13 without this. It turns off
+				// what breaks on them. See https://jira.mongodb.org/browse/SERVER-121912.
+				"GLIBC_TUNABLES": "glibc.pthread.rseq=1",
+			},
 			Cmd: []string{"--tlsMode", "requireTLS", "--tlsCertificateKeyFile", "/setup/server.pem",
 				"--tlsCAFile", "/setup/ca.crt", "--tlsAllowConnectionsWithoutCertificates",
 				"--wiredTigerCacheSizeGB", "0.25"},

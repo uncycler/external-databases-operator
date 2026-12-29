@@ -34,8 +34,7 @@ import (
 
 const password = mongoserver.Password
 
-// images to test, from TEST_MONGODB_IMAGES (separated by spaces). Newer versions do not start on every
-// Linux kernel.
+// images to test, from TEST_MONGODB_IMAGES (separated by spaces).
 func images() []string {
 	if v := strings.Fields(os.Getenv("TEST_MONGODB_IMAGES")); len(v) > 0 {
 		return v
