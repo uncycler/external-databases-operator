@@ -131,25 +131,9 @@ func (r *userManager) ensure(
 	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, server *server,
 ) (renewAt time.Time, err error) {
 	// Everything that can be checked without the server comes first.
-	method, err := authMethod(user, server.spec)
+	method, err := r.checkSettings(ctx, user, server)
 	if err != nil {
 		return renewAt, err
-	}
-	if err := checkEngineBlocks(server.spec.Engine, postgreSQLBlock(user.Spec.PostgreSQL != nil),
-		mySQLBlock(user.Spec.MySQL != nil), redisBlock(user.Spec.Redis != nil),
-		openSearchBlock(user.Spec.OpenSearch != nil), mongoDBBlock(user.Spec.MongoDB != nil)); err != nil {
-		return renewAt, err
-	}
-	if limit := maxUsername(server.spec.Engine); len(user.Spec.Username) > limit {
-		return renewAt, problemf(reasonInvalidConfiguration, "username is longer than the %d characters that %s allows",
-			limit, server.spec.Engine)
-	}
-	if err := r.checkSharedNames(ctx, user, server, method); err != nil {
-		return renewAt, err
-	}
-	if len(user.Spec.Grants) > 0 && !clientSettings[server.spec.Engine].databases {
-		return renewAt, problemf(reasonInvalidConfiguration, "grants do not apply to a %s server, which has no databases",
-			server.spec.Engine)
 	}
 	desired, err := r.desiredUser(ctx, user, server.spec.Engine)
 	if err != nil {
@@ -168,7 +152,11 @@ func (r *userManager) ensure(
 		return renewAt, err
 	}
 	var authority *ca.Authority
-	if method == externaldatabasesv1alpha1.AuthMethodMTLS {
+	switch method {
+	case externaldatabasesv1alpha1.AuthMethodEntraID:
+		desired.EntraClientID = strings.ToLower(user.Spec.EntraID.ClientID)
+		creds.clientID = desired.EntraClientID
+	case externaldatabasesv1alpha1.AuthMethodMTLS:
 		cas, err := r.ClientCA.load(ctx)
 		if err != nil {
 			return renewAt, err
@@ -176,7 +164,7 @@ func (r *userManager) ensure(
 		if authority, err = cas.forServer(server.spec); err != nil {
 			return renewAt, err
 		}
-	} else {
+	default:
 		creds.password = "only used to check the templates"
 	}
 	var secretSpec externaldatabasesv1alpha1.CredentialsSecret
@@ -192,6 +180,18 @@ func (r *userManager) ensure(
 	}
 
 	creds.maintenance = admin.MaintenanceDatabase
+	azure := server.spec.Engine == externaldatabasesv1alpha1.EngineAzureSQLDatabase
+	var granted []string
+	for _, access := range desired.Access {
+		granted = append(granted, access.Database)
+	}
+	slices.Sort(granted)
+	if azure {
+		if err := r.recordDatabases(ctx, user, granted); err != nil {
+			return renewAt, err
+		}
+		admin.UserDatabases = user.Status.Databases
+	}
 
 	engineCtx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
@@ -206,6 +206,12 @@ func (r *userManager) ensure(
 		user.Status.Ownership = externaldatabasesv1alpha1.OwnershipAdopted
 	}
 
+	if azure && len(granted) == 0 {
+		// Whatever it had access to before is gone now.
+		return renewAt, userProblem(user, externaldatabasesv1alpha1.ConditionPermissionsApplied, problemf(reasonInvalidConfiguration,
+			"a user of Azure SQL Database can only log in to a database, so it needs access to at least one"))
+	}
+
 	login := admin
 	login.Username, login.Password = desired.Name, ""
 	if creds.database != "" {
@@ -215,16 +221,21 @@ func (r *userManager) ensure(
 		login.TLS = login.TLS.Clone()
 		login.TLS.Certificates = nil // those of the admin
 	}
-	if authority != nil {
+	switch {
+	case creds.clientID != "":
+		err = r.ensureIdentity(ctx, user, secret, creds, secretSpec)
+	case authority != nil:
 		renewAt, err = r.ensureCertificate(engineCtx, user, secret, creds, secretSpec, authority, eng, admin, login)
-	} else {
+	default:
 		renewAt, err = r.ensurePassword(engineCtx, user, secret, creds, secretSpec, eng, admin, login)
 	}
 	if err != nil {
 		return renewAt, err
 	}
-	setUserCondition(user, externaldatabasesv1alpha1.ConditionAuthenticated, reasonAuthenticated,
-		"The user can log in", true)
+	if creds.clientID == "" {
+		setUserCondition(user, externaldatabasesv1alpha1.ConditionAuthenticated, reasonAuthenticated,
+			"The user can log in", true)
+	}
 
 	// After a change of name, the old user goes as soon as the new one works.
 	dropped, err := eng.DropUsers(engineCtx, admin, string(user.UID), desired.Name)
@@ -234,6 +245,9 @@ func (r *userManager) ensure(
 	}
 	if err != nil {
 		return renewAt, engineProblem(err)
+	}
+	if azure {
+		user.Status.Databases = granted
 	}
 
 	if len(state.MissingObjects) > 0 {
@@ -245,6 +259,74 @@ func (r *userManager) ensure(
 	return renewAt, nil
 }
 
+// checkSettings refuses settings that do not fit the server, and returns how the user logs in.
+func (r *userManager) checkSettings(
+	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, server *server,
+) (externaldatabasesv1alpha1.AuthMethod, error) {
+	method, err := authMethod(user, server.spec)
+	if err != nil {
+		return "", err
+	}
+	if method == externaldatabasesv1alpha1.AuthMethodEntraID && user.Spec.EntraID == nil {
+		return "", problemf(reasonInvalidConfiguration, "entraID.clientID must name the identity of the pod")
+	}
+	if err := checkEngineBlocks(server.spec.Engine, postgreSQLBlock(user.Spec.PostgreSQL != nil),
+		mySQLBlock(user.Spec.MySQL != nil), redisBlock(user.Spec.Redis != nil),
+		openSearchBlock(user.Spec.OpenSearch != nil), mongoDBBlock(user.Spec.MongoDB != nil),
+		sqlServerBlock(user.Spec.SQLServer != nil)); err != nil {
+		return "", err
+	}
+	if limit := maxUsername(server.spec.Engine); len(user.Spec.Username) > limit {
+		return "", problemf(reasonInvalidConfiguration, "username is longer than the %d characters that %s allows",
+			limit, server.spec.Engine)
+	}
+	if err := r.checkSharedNames(ctx, user, server, method); err != nil {
+		return "", err
+	}
+	if len(user.Spec.Grants) > 0 && !clientSettings[server.spec.Engine].databases {
+		return "", problemf(reasonInvalidConfiguration, "grants do not apply to a %s server, which has no databases",
+			server.spec.Engine)
+	}
+	return method, nil
+}
+
+// recordDatabases adds databases to those that may hold the user, before it gets access to them. An
+// interrupted operator then still knows where to take the access away.
+func (r *userManager) recordDatabases(
+	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, databases []string,
+) error {
+	original := user.DeepCopy()
+	all := slices.Concat(user.Status.Databases, databases)
+	slices.Sort(all)
+	user.Status.Databases = slices.Compact(all)
+	if slices.Equal(original.Status.Databases, user.Status.Databases) {
+		return nil
+	}
+	return r.Status().Patch(ctx, user, client.MergeFrom(original))
+}
+
+// ensureIdentity writes the Secret of a user that is an identity of the pod. It holds nothing secret, and
+// the operator cannot log in as someone else to check that it works.
+func (r *userManager) ensureIdentity(
+	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, secret *corev1.Secret, creds credentials,
+	secretSpec externaldatabasesv1alpha1.CredentialsSecret,
+) error {
+	data, err := creds.data(secretSpec.Templates)
+	if err != nil {
+		return err
+	}
+	if err := r.replaceSecret(ctx, user, secret, data, nil); err != nil {
+		return err
+	}
+	user.Status.PasswordChangedAt, user.Status.CertificateExpiresAt = nil, nil
+	meta.SetStatusCondition(&user.Status.Conditions, metav1.Condition{
+		Type: externaldatabasesv1alpha1.ConditionAuthenticated, Status: metav1.ConditionUnknown, Reason: reasonNotChecked,
+		Message:            "Only a pod with the identity can log in, so the operator cannot check it",
+		ObservedGeneration: user.Generation,
+	})
+	return nil
+}
+
 // ensurePassword writes the Secret of a user that has a password, and makes sure that it works. The
 // Secret comes first: if the operator stops in between, the next check finds that the password does
 // not work, and sets it.
@@ -252,7 +334,8 @@ func (r *userManager) ensurePassword(
 	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, secret *corev1.Secret, creds credentials,
 	secretSpec externaldatabasesv1alpha1.CredentialsSecret, eng engine.Engine, admin, login engine.Config,
 ) (renewAt time.Time, err error) {
-	password, changedAt, changed, rotated := passwordChange(user, secret, creds.username, r.Now())
+	password, changedAt, changed, rotated := passwordChange(
+		user, secret, creds.username, clientSettings[creds.server.Engine].passwordSuffix, r.Now())
 	if user.Spec.PasswordRotation != nil {
 		renewAt = changedAt.Add(user.Spec.PasswordRotation.Interval.Duration)
 	}
@@ -468,6 +551,24 @@ func (r *userManager) desiredUser(
 			})
 		}
 	}
+	if native := user.Spec.SQLServer; native != nil {
+		for _, role := range native.Roles {
+			found, err := access(role.DatabaseRef)
+			if err != nil {
+				return engine.User{}, err
+			}
+			desired.SQLServerRoles = append(desired.SQLServerRoles, engine.SQLServerRole{Database: found.Database, Role: role.Role})
+		}
+		for _, grant := range native.Grants {
+			found, err := access(grant.DatabaseRef)
+			if err != nil {
+				return engine.User{}, err
+			}
+			desired.SQLServerGrants = append(desired.SQLServerGrants, engine.SQLServerGrant{
+				Database: found.Database, Schema: grant.Schema, Objects: grant.Objects, Permissions: toStrings(grant.Permissions),
+			})
+		}
+	}
 	if user.Spec.MySQL != nil {
 		for _, grant := range user.Spec.MySQL.Grants {
 			found, err := access(grant.DatabaseRef)
@@ -588,6 +689,7 @@ func (r *userManager) drop(ctx context.Context, user *externaldatabasesv1alpha1.
 	if err != nil {
 		return err
 	}
+	cfg.UserDatabases = user.Status.Databases
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if _, err := eng.DropUsers(ctx, cfg, string(user.UID), ""); err != nil {

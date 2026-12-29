@@ -36,6 +36,7 @@ import (
 	"github.com/uncycler/external-databases-operator/internal/engine/opensearch"
 	"github.com/uncycler/external-databases-operator/internal/engine/postgresql"
 	"github.com/uncycler/external-databases-operator/internal/engine/redis"
+	"github.com/uncycler/external-databases-operator/internal/engine/sqlserver"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
 )
 
@@ -53,6 +54,7 @@ func testAccess(operatorNamespace string) ServerAccess {
 			externaldatabasesv1alpha1.EngineOpenSearch: opensearch.Engine{},
 			externaldatabasesv1alpha1.EngineMongoDB:    mongodb.Engine{Product: mongodb.MongoDB},
 			externaldatabasesv1alpha1.EngineCosmosDB:   mongodb.Engine{Product: mongodb.CosmosDB},
+			externaldatabasesv1alpha1.EngineSQLServer:  sqlserver.Engine{},
 		},
 		OperatorNamespace: operatorNamespace,
 	}

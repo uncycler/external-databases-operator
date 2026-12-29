@@ -39,6 +39,7 @@ import (
 	"github.com/uncycler/external-databases-operator/test/opensearchserver"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
 	"github.com/uncycler/external-databases-operator/test/redisserver"
+	"github.com/uncycler/external-databases-operator/test/sqlserver"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -58,6 +59,7 @@ var (
 	redisServer, valkeyServer *redisserver.Server
 	searchServer              *opensearchserver.Server
 	mongoServer               *mongoserver.Server
+	sqlServer                 *sqlserver.Server
 )
 
 func TestControllers(t *testing.T) {
@@ -86,6 +88,7 @@ var _ = BeforeSuite(func() {
 	servers.Go(func() (err error) { valkeyServer, err = redisserver.Start(serversCtx, "valkey/valkey:9.2"); return err })
 	servers.Go(func() (err error) { searchServer, err = opensearchserver.Start(serversCtx, "3"); return err })
 	servers.Go(func() (err error) { mongoServer, err = mongoserver.Start(serversCtx, "mongo:7.0"); return err })
+	servers.Go(func() (err error) { sqlServer, err = sqlserver.Start(serversCtx, "2022"); return err })
 	Expect(servers.Wait()).To(Succeed())
 
 	By("bootstrapping test environment")
@@ -130,6 +133,9 @@ var _ = AfterSuite(func() {
 	}
 	if mongoServer != nil {
 		Expect(mongoServer.Stop()).To(Succeed())
+	}
+	if sqlServer != nil {
+		Expect(sqlServer.Stop()).To(Succeed())
 	}
 	Expect(testEnv.Stop()).To(Succeed())
 })

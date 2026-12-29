@@ -102,7 +102,7 @@ func addFormats(
 			return nil
 		}
 	}
-	password := newPassword()
+	password := newPassword("")
 	keystore, err := pkcs12.Modern.Encode(pair.PrivateKey, pair.Leaf, nil, password)
 	if err != nil {
 		return fmt.Errorf("encoding keystore: %w", err)

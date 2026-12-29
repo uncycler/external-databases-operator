@@ -108,6 +108,12 @@ func newUser(mutate func(*DatabaseUserSpec)) *DatabaseUser {
 	return u
 }
 
+func sqlServerGrant(schema string, objects []string, permissions ...SQLServerPermission) *SQLServerUser {
+	return &SQLServerUser{Grants: []SQLServerGrant{{
+		DatabaseRef: DatabaseReference{Name: shopName}, Schema: schema, Objects: objects, Permissions: permissions,
+	}}}
+}
+
 func grantOn(objectType PostgreSQLObjectType, objects []string, privileges ...PostgreSQLPrivilege) *PostgreSQLUser {
 	return &PostgreSQLUser{Grants: []PostgreSQLGrant{{
 		DatabaseRef: DatabaseReference{Name: shopName},
@@ -199,6 +205,25 @@ var _ = Describe("DatabaseServer", func() {
 		Entry("passwords on Cosmos DB", func(s *DatabaseServerSpec) {
 			s.Engine, s.AuthMethods = EngineCosmosDB, []AuthMethod{AuthMethodPassword}
 		}, ""),
+		Entry("certificates on SQL Server", func(s *DatabaseServerSpec) { s.Engine = EngineSQLServer }, "does not support MTLS"),
+		Entry("passwords on SQL Server", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods = EngineSQLServer, []AuthMethod{AuthMethodPassword}
+		}, ""),
+		Entry("Entra ID on SQL Server", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods = EngineSQLServer, []AuthMethod{AuthMethodEntraID}
+		}, "EntraID only applies to AzureSQLDatabase"),
+		Entry("Entra ID on PostgreSQL", func(s *DatabaseServerSpec) { s.AuthMethods = []AuthMethod{AuthMethodEntraID} },
+			"EntraID only applies to AzureSQLDatabase"),
+		Entry("Entra ID on Azure SQL Database", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods = EngineAzureSQLDatabase, []AuthMethod{AuthMethodEntraID, AuthMethodPassword}
+		}, ""),
+		Entry("Entra ID for the admin", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods, s.Admin.AuthMethod = EngineAzureSQLDatabase, []AuthMethod{AuthMethodPassword}, AuthMethodEntraID
+		}, "the admin cannot use EntraID"),
+		Entry("Entra ID without verification", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods = EngineAzureSQLDatabase, []AuthMethod{AuthMethodEntraID}
+			s.TLS = &ServerTLS{Insecure: InsecureSkipVerify}
+		}, "EntraID needs TLS"),
 		Entry("password plugin on MySQL", func(s *DatabaseServerSpec) {
 			s.Engine, s.MySQL = EngineMySQL, &MySQLServer{PasswordPlugin: MariaDBNative}
 		}, "only applies to MariaDB"),
@@ -307,6 +332,28 @@ var _ = Describe("Database", func() {
 		}, "multiple of 1000"),
 		Entry("settings of MySQL and Cosmos DB", func(d *Database) {
 			d.Spec.MySQL, d.Spec.CosmosDB = &MySQLDatabase{}, &CosmosDBDatabase{}
+		}, "only one engine block"),
+		Entry("collation of SQL Server", func(d *Database) {
+			d.Spec.SQLServer = &SQLServerDatabase{Collation: "Latin1_General_100_CI_AS_SC_UTF8"}
+		}, ""),
+		Entry("statement as a collation", func(d *Database) {
+			d.Spec.SQLServer = &SQLServerDatabase{Collation: "a; DROP DATABASE b"}
+		}, "should match"),
+		Entry("size on Azure", func(d *Database) {
+			d.Spec.SQLServer = &SQLServerDatabase{ServiceObjective: "GP_S_Gen5_1", MaxSize: "250GB"}
+		}, ""),
+		Entry("quote in a service objective", func(d *Database) {
+			d.Spec.SQLServer = &SQLServerDatabase{ServiceObjective: "S0'"}
+		}, "should match"),
+		Entry("pool as a service objective", func(d *Database) {
+			d.Spec.SQLServer = &SQLServerDatabase{ServiceObjective: "ElasticPool"}
+		}, "use elasticPool"),
+		Entry("service objective and pool", func(d *Database) {
+			d.Spec.SQLServer = &SQLServerDatabase{ServiceObjective: "S0", ElasticPool: "pool"}
+		}, "either serviceObjective or elasticPool"),
+		Entry("size without a unit", func(d *Database) { d.Spec.SQLServer = &SQLServerDatabase{MaxSize: "250"} }, "should match"),
+		Entry("settings of MySQL and SQL Server", func(d *Database) {
+			d.Spec.MySQL, d.Spec.SQLServer = &MySQLDatabase{}, &SQLServerDatabase{}
 		}, "only one engine block"),
 		Entry("reserved schema", func(d *Database) {
 			d.Spec.PostgreSQL = &PostgreSQLDatabase{Schemas: []string{"pg_app"}}
@@ -491,6 +538,28 @@ var _ = Describe("DatabaseUser", func() {
 		Entry("MongoDB privilege on every database", func(u *DatabaseUserSpec) {
 			u.MongoDB = &MongoDBUser{Privileges: []MongoDBPrivilege{{Actions: []MongoDBAction{"find"}}}}
 		}, "at least 1 char"),
+		Entry("permission on an SQL Server database", func(u *DatabaseUserSpec) {
+			u.SQLServer = sqlServerGrant("", nil, "SELECT", "CREATE TABLE")
+		}, ""),
+		Entry("permission on SQL Server objects", func(u *DatabaseUserSpec) {
+			u.SQLServer = sqlServerGrant("dbo", []string{"orders"}, "SELECT", "ALTER")
+		}, ""),
+		Entry("objects without a schema", func(u *DatabaseUserSpec) {
+			u.SQLServer = sqlServerGrant("", []string{"orders"}, "SELECT")
+		}, "objects need a schema"),
+		Entry("ALTER on a whole database", func(u *DatabaseUserSpec) { u.SQLServer = sqlServerGrant("", nil, "ALTER") },
+			"needs a schema"),
+		Entry("CREATE TABLE on a schema", func(u *DatabaseUserSpec) { u.SQLServer = sqlServerGrant("dbo", nil, "CREATE TABLE") },
+			"only applies to whole databases"),
+		Entry("CONTROL", func(u *DatabaseUserSpec) { u.SQLServer = sqlServerGrant("dbo", nil, "CONTROL") }, "Unsupported value"),
+		Entry("administrative SQL Server role", func(u *DatabaseUserSpec) {
+			u.SQLServer = &SQLServerUser{Roles: []SQLServerRole{{DatabaseRef: DatabaseReference{Name: shopName}, Role: "DB_Owner"}}}
+		}, "roles that administer"),
+		Entry("identity", func(u *DatabaseUserSpec) {
+			u.AuthMethod, u.EntraID = AuthMethodEntraID, &EntraIdentity{ClientID: "00112233-4455-6677-8899-AAbbccddeeff"}
+		}, ""),
+		Entry("no identity", func(u *DatabaseUserSpec) { u.AuthMethod = AuthMethodEntraID }, "needs entraID.clientID"),
+		Entry("malformed client ID", func(u *DatabaseUserSpec) { u.EntraID = &EntraIdentity{ClientID: "0x00"} }, "should match"),
 		Entry("settings of MySQL and MongoDB", func(u *DatabaseUserSpec) {
 			u.MySQL, u.MongoDB = &MySQLUser{}, &MongoDBUser{}
 		}, "only one engine block"),

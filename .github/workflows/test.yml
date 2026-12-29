@@ -12,8 +12,17 @@ jobs:
   test:
     permissions:
       contents: read
-    name: Run on Ubuntu
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Apart from the others, because of the memory that three of these servers need.
+          - name: SQL Server
+            packages: ./internal/engine/sqlserver
+          - name: Everything else
+            packages: $$(go list ./... | grep -v -e /e2e -e /engine/sqlserver)
     steps:
       - name: Clone the code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -26,12 +35,23 @@ jobs:
           go-version-file: go.mod
 
       - name: Running Tests
+        shell: bash
         env:
+          TEST_PACKAGES: ${{ matrix.packages }}
           TEST_POSTGRES_VERSIONS: "15 16 17 18 19"
           TEST_MYSQL_IMAGES: "mysql:8.4 mysql:9.7 mariadb:10.11 mariadb:11.4 mariadb:11.8 mariadb:12.3"
           TEST_REDIS_IMAGES: "redis:7.4 redis:8.2 redis:8.8 redis:8.10 redis:8.12 valkey/valkey:7.2 valkey/valkey:8.0 valkey/valkey:8.1 valkey/valkey:9.0 valkey/valkey:9.1 valkey/valkey:9.2"
           TEST_OPENSEARCH_VERSIONS: "2 3"
           TEST_MONGODB_IMAGES: "mongo:7.0 mongo:8.0 mongo:8.3 mongo:9.0"
+          # Running it accepts Microsoft's licence for the Developer edition.
+          TEST_SQLSERVER_VERSIONS: "2019 2022 2025"
         run: |
           go mod tidy
-          make test
+          make test 2>&1 | tee test.log
+
+      - name: Show the failures
+        if: failure()
+        run: |
+          grep -E -A 8 -e '--- FAIL|\[FAIL\]|_test.go:[0-9]+: |^panic|^FAIL|build failed' test.log |
+            grep -v -e '--- PASS' | head -n 60 | cut -c 1-400 |
+            python3 -c 'import sys; print("::error::" + sys.stdin.read().replace("%", "%25").replace("\n", "%0A"))'

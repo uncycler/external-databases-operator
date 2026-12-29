@@ -71,6 +71,9 @@ type Config struct {
 	SRV bool
 	// ClientCertificates is set when users may log in with a certificate.
 	ClientCertificates bool
+	// UserDatabases lists the databases that may hold the user in question. It is only set for Azure SQL
+	// Database, where looking in every database would wake up those that are paused.
+	UserDatabases []string
 }
 
 // ServerInfo describes a server the operator logged in to.
@@ -113,6 +116,18 @@ type Database struct {
 
 	// Throughput is nil when the operator leaves it alone. It only exists on Cosmos DB.
 	Throughput *Throughput
+
+	// AzureSQL is what Azure SQL Database provides and bills. Empty fields are left alone.
+	AzureSQL AzureSQLResources
+}
+
+// AzureSQLResources is the size of a database on Azure SQL Database.
+type AzureSQLResources struct {
+	// ServiceObjective, such as S0, or ElasticPool is set, but not both.
+	ServiceObjective string
+	ElasticPool      string
+	// MaxSize is a number and a unit, such as 250GB.
+	MaxSize string
 }
 
 // Throughput is what a database provides, in request units per second. One of the two is set.
@@ -216,6 +231,19 @@ func MongoDBSubject(username string) pkix.Name {
 	return pkix.Name{CommonName: username, Organization: []string{CertificateOrganization}}
 }
 
+// SQLServerRole is an existing role in a database.
+type SQLServerRole struct{ Database, Role string }
+
+// SQLServerGrant is a native grant on a database, a schema or some of its objects.
+type SQLServerGrant struct {
+	Database string
+	// Schema is empty for the whole database.
+	Schema string
+	// Objects is empty for the whole schema.
+	Objects     []string
+	Permissions []string
+}
+
 // Credentials is what a user logs in with: a password or a certificate.
 type Credentials struct {
 	Password string
@@ -235,6 +263,9 @@ type User struct {
 
 	// ClientCertificate is set when the user logs in with a certificate.
 	ClientCertificate bool
+	// EntraClientID is set when the user logs in with an identity of Microsoft Entra ID, and is the client
+	// ID of that identity.
+	EntraClientID string
 
 	// Access has one entry per database, including those that only appear in native grants.
 	Access []DatabaseAccess
@@ -245,6 +276,8 @@ type User struct {
 	Redis              *RedisAccess
 	OpenSearch         *OpenSearchAccess
 	MongoDB            *MongoDBAccess
+	SQLServerRoles     []SQLServerRole
+	SQLServerGrants    []SQLServerGrant
 }
 
 // UserState describes a user after EnsureUser.

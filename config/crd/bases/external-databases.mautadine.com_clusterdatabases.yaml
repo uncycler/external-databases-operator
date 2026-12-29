@@ -277,12 +277,50 @@ spec:
                 x-kubernetes-validations:
                 - message: serverRef is immutable
                   rule: self == oldSelf
+              sqlserver:
+                description: sqlserver holds settings that only apply to SQL Server
+                  and Azure SQL Database.
+                properties:
+                  collation:
+                    description: collation of the database, such as Latin1_General_100_CI_AS_SC_UTF8.
+                      Defaults to that of the server.
+                    maxLength: 128
+                    pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                    type: string
+                  elasticPool:
+                    description: elasticPool is an existing pool on Azure SQL Database
+                      to put the database in.
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  maxSize:
+                    description: |-
+                      maxSize is how large the database may become on Azure SQL Database, such as 250GB. It must be a size
+                      that the service objective offers, which decides the default.
+                    maxLength: 8
+                    pattern: ^[1-9][0-9]*(MB|GB|TB)$
+                    type: string
+                  serviceObjective:
+                    description: |-
+                      serviceObjective is what Azure SQL Database provides and bills, such as S0 or GP_S_Gen5_1. The operator
+                      only creates a database there when this or elasticPool is set.
+                    maxLength: 64
+                    pattern: ^[A-Za-z][A-Za-z0-9_]*$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: use elasticPool to put the database in a pool
+                      rule: self.upperAscii() != 'ELASTICPOOL' && self.upperAscii()
+                        != 'ELASTIC_POOL'
+                type: object
+                x-kubernetes-validations:
+                - message: set either serviceObjective or elasticPool
+                  rule: '!has(self.serviceObjective) || !has(self.elasticPool)'
             required:
             - serverRef
             type: object
             x-kubernetes-validations:
             - message: only one engine block is allowed
-              rule: '[has(self.postgresql), has(self.mysql), has(self.cosmosdb)].filter(b,
+              rule: '[has(self.postgresql), has(self.mysql), has(self.cosmosdb), has(self.sqlserver)].filter(b,
                 b).size() <= 1'
             - message: name is immutable
               rule: has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name
@@ -303,6 +341,10 @@ spec:
               rule: '(has(self.postgresql) && has(self.postgresql.ownerRole) ? self.postgresql.ownerRole
                 : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.ownerRole)
                 ? oldSelf.postgresql.ownerRole : "")'
+            - message: collation is immutable
+              rule: '(has(self.sqlserver) && has(self.sqlserver.collation) ? self.sqlserver.collation
+                : "") == (has(oldSelf.sqlserver) && has(oldSelf.sqlserver.collation)
+                ? oldSelf.sqlserver.collation : "")'
           status:
             description: status defines the observed state of ClusterDatabase
             properties:

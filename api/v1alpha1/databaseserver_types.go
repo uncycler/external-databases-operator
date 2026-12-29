@@ -152,10 +152,14 @@ type MongoDBServer struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.mysql) || !has(self.mysql.passwordPlugin) || self.engine == 'MariaDB'",message="passwordPlugin only applies to MariaDB"
 // +kubebuilder:validation:XValidation:rule="!has(self.mongodb) || self.engine in ['MongoDB', 'AmazonDocumentDB', 'AzureDocumentDB']",message="mongodb settings only apply to MongoDB, AmazonDocumentDB and AzureDocumentDB"
 // +kubebuilder:validation:XValidation:rule="!has(self.mongodb) || !has(self.mongodb.srv) || !self.mongodb.srv || (size(self.endpoints) == 1 && !has(self.endpoints[0].port))",message="srv needs exactly one endpoint without a port"
-// +kubebuilder:validation:XValidation:rule="!(self.engine in ['AmazonDocumentDB', 'AzureDocumentDB', 'CosmosDB']) || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="this engine does not support MTLS"
+// +kubebuilder:validation:XValidation:rule="!(self.engine in ['AmazonDocumentDB', 'AzureDocumentDB', 'CosmosDB', 'SQLServer', 'AzureSQLDatabase']) || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="this engine does not support MTLS"
 // +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure != 'DisableTLS' || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="MTLS cannot be used when TLS is disabled"
+// +kubebuilder:validation:XValidation:rule="self.engine == 'AzureSQLDatabase' || !self.authMethods.exists(m, m == 'EntraID')",message="EntraID only applies to AzureSQLDatabase"
+// +kubebuilder:validation:XValidation:rule="self.admin.authMethod != 'EntraID'",message="the admin cannot use EntraID"
+// +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || !self.authMethods.exists(m, m == 'EntraID')",message="EntraID needs TLS with a verified certificate"
 type DatabaseServerSpec struct {
-	// engine run by the server. AmazonDocumentDB, AzureDocumentDB and CosmosDB are experimental.
+	// engine run by the server. AmazonDocumentDB, AzureDocumentDB, CosmosDB and AzureSQLDatabase are
+	// experimental.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="engine is immutable"
 	// +required
 	Engine Engine `json:"engine"`

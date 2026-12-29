@@ -47,6 +47,7 @@ import (
 	"github.com/uncycler/external-databases-operator/internal/engine/opensearch"
 	"github.com/uncycler/external-databases-operator/internal/engine/postgresql"
 	"github.com/uncycler/external-databases-operator/internal/engine/redis"
+	"github.com/uncycler/external-databases-operator/internal/engine/sqlserver"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -74,6 +75,8 @@ var availableEngines = controller.Engines{
 	externaldatabasesv1alpha1.EngineAmazonDocumentDB: mongodb.Engine{Product: mongodb.AmazonDocumentDB},
 	externaldatabasesv1alpha1.EngineAzureDocumentDB:  mongodb.Engine{Product: mongodb.AzureDocumentDB},
 	externaldatabasesv1alpha1.EngineCosmosDB:         mongodb.Engine{Product: mongodb.CosmosDB},
+	externaldatabasesv1alpha1.EngineSQLServer:        sqlserver.Engine{},
+	externaldatabasesv1alpha1.EngineAzureSQLDatabase: sqlserver.Engine{Azure: true},
 }
 
 // selectEngines returns the engines named in a comma-separated list.
@@ -124,7 +127,8 @@ func main() {
 	flag.StringVar(&operatorNamespace, "operator-namespace", os.Getenv("POD_NAMESPACE"),
 		"The namespace holding the Secrets and ConfigMaps of cluster-wide servers. Defaults to $POD_NAMESPACE.")
 	flag.StringVar(&engineNames, "engines", "PostgreSQL,MySQL,MariaDB,Redis,Valkey,OpenSearch,"+
-		"MongoDB,AmazonDocumentDB,AzureDocumentDB,CosmosDB",
+		"MongoDB,AmazonDocumentDB,AzureDocumentDB,CosmosDB,"+
+		"SQLServer,AzureSQLDatabase",
 		"Comma-separated list of database engines to enable.")
 	opts := zap.Options{
 		Development: true,

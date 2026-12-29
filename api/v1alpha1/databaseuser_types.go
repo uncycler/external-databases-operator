@@ -150,6 +150,83 @@ type MySQLUser struct {
 	Grants []MySQLGrant `json:"grants,omitempty"`
 }
 
+// SQLServerRole is an existing role in a database.
+type SQLServerRole struct {
+	// databaseRef is the database that has the role. It must be on the user's server.
+	// +required
+	DatabaseRef DatabaseReference `json:"databaseRef"`
+
+	// role is the name of a custom role, or one of db_datareader, db_datawriter, db_ddladmin,
+	// db_denydatareader and db_denydatawriter. Roles that administer the database or its users are refused.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:XValidation:rule="!(self.lowerAscii() in ['db_owner', 'db_securityadmin', 'db_accessadmin', 'db_backupoperator', 'public'])",message="roles that administer the database are not allowed"
+	// +required
+	Role string `json:"role"`
+}
+
+// SQLServerPermission is a native SQL Server permission.
+// +kubebuilder:validation:Enum=SELECT;INSERT;UPDATE;DELETE;EXECUTE;REFERENCES;VIEW DEFINITION;ALTER;VIEW CHANGE TRACKING;CREATE TABLE;CREATE VIEW;CREATE PROCEDURE;CREATE FUNCTION;CREATE TYPE;CREATE SCHEMA;UNMASK
+type SQLServerPermission string
+
+// SQLServerGrant gives native permissions on a database, a schema or some of its objects.
+// +kubebuilder:validation:XValidation:rule="!has(self.objects) || has(self.schema)",message="objects need a schema"
+// +kubebuilder:validation:XValidation:rule="has(self.schema) || !self.permissions.exists(p, p in ['ALTER', 'VIEW CHANGE TRACKING'])",message="this permission needs a schema"
+// +kubebuilder:validation:XValidation:rule="!has(self.schema) || !self.permissions.exists(p, p.startsWith('CREATE ') || p == 'UNMASK')",message="this permission only applies to whole databases"
+type SQLServerGrant struct {
+	// databaseRef is the database to grant permissions on. It must be on the user's server.
+	// +required
+	DatabaseRef DatabaseReference `json:"databaseRef"`
+
+	// schema to grant permissions on, or that holds the objects. When unset, the grant covers the whole
+	// database.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	Schema string `json:"schema,omitempty"`
+
+	// objects are tables, views, procedures or functions. When unset, the grant covers everything in the
+	// schema, including future objects.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=128
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=128
+	// +listType=set
+	// +optional
+	Objects []string `json:"objects,omitempty"`
+
+	// permissions to grant.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=set
+	// +required
+	Permissions []SQLServerPermission `json:"permissions"`
+}
+
+// SQLServerUser holds native permissions on SQL Server and Azure SQL Database.
+type SQLServerUser struct {
+	// roles that the user becomes a member of.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Roles []SQLServerRole `json:"roles,omitempty"`
+
+	// grants of native permissions, added to the presets in spec.grants.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Grants []SQLServerGrant `json:"grants,omitempty"`
+}
+
+// EntraIdentity is an identity of Microsoft Entra ID.
+type EntraIdentity struct {
+	// clientID of the managed identity or app registration that the pod gets through workload identity.
+	// +kubebuilder:validation:MaxLength=36
+	// +kubebuilder:validation:Pattern=`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`
+	// +required
+	ClientID string `json:"clientID"`
+}
+
 // UserCertificate configures client certificates for MTLS.
 type UserCertificate struct {
 	// lifetime of each certificate. It is renewed after two thirds of it.
@@ -377,7 +454,8 @@ type MongoDBUser struct {
 }
 
 // DatabaseUserSpec defines a user, its permissions and its credentials.
-// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch), has(self.mongodb)].filter(b, b).size() <= 1",message="only one engine block is allowed"
+// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch), has(self.mongodb), has(self.sqlserver)].filter(b, b).size() <= 1",message="only one engine block is allowed"
+// +kubebuilder:validation:XValidation:rule="!has(self.authMethod) || self.authMethod != 'EntraID' || has(self.entraID)",message="EntraID needs entraID.clientID"
 type DatabaseUserSpec struct {
 	// serverRef is the server that holds the user.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="serverRef is immutable"
@@ -406,6 +484,10 @@ type DatabaseUserSpec struct {
 	// certificate configures client certificates. Only used with MTLS.
 	// +optional
 	Certificate *UserCertificate `json:"certificate,omitempty"`
+
+	// entraID names the identity of the pod. Only used with EntraID.
+	// +optional
+	EntraID *EntraIdentity `json:"entraID,omitempty"`
 
 	// passwordRotation changes the password on a schedule. Only used with Password.
 	// +optional
@@ -437,6 +519,10 @@ type DatabaseUserSpec struct {
 	// mongodb holds native permissions on MongoDB, Amazon DocumentDB and Azure DocumentDB.
 	// +optional
 	MongoDB *MongoDBUser `json:"mongodb,omitempty"`
+
+	// sqlserver holds native permissions on SQL Server and Azure SQL Database.
+	// +optional
+	SQLServer *SQLServerUser `json:"sqlserver,omitempty"`
 
 	// secret configures the generated Secret.
 	// +optional
@@ -471,6 +557,12 @@ type DatabaseUserStatus struct {
 	// secretName is the Secret that holds the credentials.
 	// +optional
 	SecretName string `json:"secretName,omitempty"`
+
+	// databases that may hold the user on the server. Only reported for Azure SQL Database, where the
+	// operator does not look in every database, since that would wake up those that are paused.
+	// +listType=set
+	// +optional
+	Databases []string `json:"databases,omitempty"`
 
 	// ownership records whether the operator created or adopted the user.
 	// +optional

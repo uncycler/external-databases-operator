@@ -66,8 +66,10 @@ const (
 	mysqlScheme      = "mysql"
 	redisScheme      = "redis"
 	mongoDBScheme    = "mongodb"
+	sqlServerScheme  = "sqlserver"
 
 	sslModeDisable = "disable"
+	sslModeRequire = "require"
 	httpScheme     = "http"
 )
 
@@ -80,6 +82,9 @@ var clientSettings = map[externaldatabasesv1alpha1.Engine]struct {
 	databases bool
 	// twoPasswords is set when the previous password can keep working for a while.
 	twoPasswords bool
+	// passwordSuffix makes the generated passwords acceptable for servers that insist on several kinds of
+	// characters.
+	passwordSuffix string
 }{
 	externaldatabasesv1alpha1.EnginePostgreSQL: {name: postgresqlScheme, scheme: postgresqlScheme, port: 5432, databases: true},
 	externaldatabasesv1alpha1.EngineMySQL:      {name: mysqlScheme, scheme: mysqlScheme, port: 3306, databases: true, twoPasswords: true},
@@ -94,22 +99,30 @@ var clientSettings = map[externaldatabasesv1alpha1.Engine]struct {
 	externaldatabasesv1alpha1.EngineAzureDocumentDB: {
 		name: "documentdb", scheme: mongoDBScheme, port: 10260, databases: true,
 	},
+	externaldatabasesv1alpha1.EngineSQLServer: {
+		name: sqlServerScheme, scheme: sqlServerScheme, port: 1433, databases: true, passwordSuffix: "-a1",
+	},
+	externaldatabasesv1alpha1.EngineAzureSQLDatabase: {
+		name: sqlServerScheme, scheme: sqlServerScheme, port: 1433, databases: true, passwordSuffix: "-a1",
+	},
 	externaldatabasesv1alpha1.EngineCosmosDB: {name: "cosmosdb", scheme: mongoDBScheme, port: 10255, databases: true},
 }
 
-// generatedPassword matches what newPassword returns. Anything else in the Secret was put there by
+// generatedPassword matches what newPassword returns, without the suffix. Anything else in the Secret was put there by
 // someone, and is replaced.
 var generatedPassword = regexp.MustCompile(`^[A-Z2-7]{26,}$`)
 
 // newPassword returns a password with at least 128 bits of randomness, safe in URLs and shells.
-func newPassword() string { return rand.Text() }
+func newPassword(suffix string) string { return rand.Text() + suffix }
 
 // credentials is what goes into the Secret of a user.
 type credentials struct {
 	server   *externaldatabasesv1alpha1.DatabaseServerSpec
 	ca       []byte
 	username string
-	password string // empty when the user has a certificate
+	password string // empty when the user logs in another way
+	// clientID is set when the user logs in with an identity of Entra ID.
+	clientID string
 	cert     []byte
 	key      []byte
 	database string // empty when the user has no database
@@ -140,17 +153,22 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 		"username": c.username,
 	}
 	userInfo := url.User(c.username)
-	if c.password != "" {
+	switch {
+	case c.password != "":
 		values[secretKeyPassword] = c.password
 		userInfo = url.UserPassword(c.username, c.password)
-	} else {
+	case c.clientID != "":
+		// Clients log in as the identity. The name in the database is only for its admins.
+		values["username"] = c.clientID
+		userInfo = url.User(c.clientID)
+	default:
 		values[corev1.TLSCertKey], values[corev1.TLSPrivateKeyKey] = string(c.cert), string(c.key)
 	}
 	sslMode := "verify-full"
 	if c.server.TLS != nil {
 		switch c.server.TLS.Insecure {
 		case externaldatabasesv1alpha1.InsecureSkipVerify:
-			sslMode = "require"
+			sslMode = sslModeRequire
 		case externaldatabasesv1alpha1.InsecureDisableTLS:
 			sslMode = sslModeDisable
 		}
@@ -172,6 +190,9 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 	}
 	if sslMode != sslModeDisable && (settings.scheme == redisScheme || settings.scheme == httpScheme) {
 		uri.Scheme += "s"
+	}
+	if settings.scheme == sqlServerScheme {
+		c.sqlServerAddress(&uri, sslMode)
 	}
 	if settings.scheme == mongoDBScheme {
 		c.mongoDBAddress(&uri, values, addresses, sslMode)
@@ -202,10 +223,29 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 	return data, nil
 }
 
+// sqlServerAddress completes the URI, which has the database among its parameters.
+func (c credentials) sqlServerAddress(uri *url.URL, sslMode string) {
+	uri.Path = ""
+	query := url.Values{"encrypt": {"true"}}
+	switch sslMode {
+	case sslModeRequire:
+		query.Set("trustServerCertificate", "true")
+	case sslModeDisable:
+		query.Set("encrypt", "disable")
+	}
+	if c.database != "" {
+		query.Set("database", c.database)
+	}
+	if c.clientID != "" {
+		query.Set("fedauth", "ActiveDirectoryWorkloadIdentity")
+	}
+	uri.RawQuery = query.Encode()
+}
+
 // mongoDBAddress completes the URI. Its clients take every endpoint, and need to know how to log in.
 func (c credentials) mongoDBAddress(uri *url.URL, values map[string]string, addresses []string, sslMode string) {
 	query := url.Values{"tls": {strconv.FormatBool(sslMode != sslModeDisable)}}
-	if sslMode == "require" {
+	if sslMode == sslModeRequire {
 		query.Set("tlsInsecure", "true")
 	}
 	uri.Host = strings.Join(addresses, ",")
@@ -272,10 +312,10 @@ func (r *userManager) getSecret(
 // passwordChange decides which password to use. The time is that of its last change. rotated is set
 // when there is nothing wrong with the previous password.
 func passwordChange(
-	user *externaldatabasesv1alpha1.DatabaseUser, secret *corev1.Secret, username string, now time.Time,
+	user *externaldatabasesv1alpha1.DatabaseUser, secret *corev1.Secret, username, suffix string, now time.Time,
 ) (password string, changedAt time.Time, changed, rotated bool) {
 	if secret == nil {
-		return newPassword(), now, true, false
+		return newPassword(suffix), now, true, false
 	}
 	password = string(secret.Data[secretKeyPassword])
 	changedAt, err := time.Parse(time.RFC3339, secret.Annotations[annotationPasswordChangedAt])
@@ -285,14 +325,15 @@ func passwordChange(
 	if rotation := user.Spec.PasswordRotation; rotation != nil {
 		due = !now.Before(changedAt.Add(rotation.Interval.Duration))
 	}
+	random, complete := strings.CutSuffix(password, suffix)
 	switch {
 	case err != nil,
-		!generatedPassword.MatchString(password),
+		!complete || !generatedPassword.MatchString(random),
 		// A new name is the answer to leaked credentials, so nothing old may be reused.
 		string(secret.Data["username"]) != username:
-		return newPassword(), now, true, false
+		return newPassword(suffix), now, true, false
 	case request != "" && request != secret.Annotations[annotationRotateRequest], due:
-		return newPassword(), now, true, true
+		return newPassword(suffix), now, true, true
 	}
 	return password, changedAt, false, false
 }

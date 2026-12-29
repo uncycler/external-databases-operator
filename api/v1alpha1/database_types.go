@@ -130,13 +130,45 @@ type CosmosDBDatabase struct {
 	Throughput *CosmosDBThroughput `json:"throughput,omitempty"`
 }
 
+// SQLServerDatabase holds settings that only apply to SQL Server and Azure SQL Database.
+// +kubebuilder:validation:XValidation:rule="!has(self.serviceObjective) || !has(self.elasticPool)",message="set either serviceObjective or elasticPool"
+type SQLServerDatabase struct {
+	// collation of the database, such as Latin1_General_100_CI_AS_SC_UTF8. Defaults to that of the server.
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_]*$`
+	// +optional
+	Collation string `json:"collation,omitempty"`
+
+	// serviceObjective is what Azure SQL Database provides and bills, such as S0 or GP_S_Gen5_1. The operator
+	// only creates a database there when this or elasticPool is set.
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_]*$`
+	// +kubebuilder:validation:XValidation:rule="self.upperAscii() != 'ELASTICPOOL' && self.upperAscii() != 'ELASTIC_POOL'",message="use elasticPool to put the database in a pool"
+	// +optional
+	ServiceObjective string `json:"serviceObjective,omitempty"`
+
+	// elasticPool is an existing pool on Azure SQL Database to put the database in.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	ElasticPool string `json:"elasticPool,omitempty"`
+
+	// maxSize is how large the database may become on Azure SQL Database, such as 250GB. It must be a size
+	// that the service objective offers, which decides the default.
+	// +kubebuilder:validation:MaxLength=8
+	// +kubebuilder:validation:Pattern=`^[1-9][0-9]*(MB|GB|TB)$`
+	// +optional
+	MaxSize string `json:"maxSize,omitempty"`
+}
+
 // DatabaseParameters holds the settings shared by Database and ClusterDatabase.
-// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.cosmosdb)].filter(b, b).size() <= 1",message="only one engine block is allowed"
+// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.cosmosdb), has(self.sqlserver)].filter(b, b).size() <= 1",message="only one engine block is allowed"
 // +kubebuilder:validation:XValidation:rule="has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name == oldSelf.name)",message="name is immutable"
 // +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.encoding) ? self.postgresql.encoding : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.encoding) ? oldSelf.postgresql.encoding : "")`,message="encoding is immutable"
 // +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.collate) ? self.postgresql.collate : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.collate) ? oldSelf.postgresql.collate : "")`,message="collate is immutable"
 // +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.ctype) ? self.postgresql.ctype : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.ctype) ? oldSelf.postgresql.ctype : "")`,message="ctype is immutable"
 // +kubebuilder:validation:XValidation:rule=`(has(self.postgresql) && has(self.postgresql.ownerRole) ? self.postgresql.ownerRole : "") == (has(oldSelf.postgresql) && has(oldSelf.postgresql.ownerRole) ? oldSelf.postgresql.ownerRole : "")`,message="ownerRole is immutable"
+// +kubebuilder:validation:XValidation:rule=`(has(self.sqlserver) && has(self.sqlserver.collation) ? self.sqlserver.collation : "") == (has(oldSelf.sqlserver) && has(oldSelf.sqlserver.collation) ? oldSelf.sqlserver.collation : "")`,message="collation is immutable"
 type DatabaseParameters struct {
 	// name of the database on the server. Defaults to the name of the resource.
 	// +kubebuilder:validation:MinLength=1
@@ -166,6 +198,10 @@ type DatabaseParameters struct {
 	// cosmosdb holds settings that only apply to Azure Cosmos DB.
 	// +optional
 	CosmosDB *CosmosDBDatabase `json:"cosmosdb,omitempty"`
+
+	// sqlserver holds settings that only apply to SQL Server and Azure SQL Database.
+	// +optional
+	SQLServer *SQLServerDatabase `json:"sqlserver,omitempty"`
 }
 
 // DatabaseSpec defines a logical database.

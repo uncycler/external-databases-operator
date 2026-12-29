@@ -10,7 +10,8 @@ imagePullSecrets: []
 # One replica works at a time. The other one takes over when it stops.
 replicas: 2
 
-# Database engines to enable. AmazonDocumentDB, AzureDocumentDB and CosmosDB are experimental.
+# Database engines to enable. AmazonDocumentDB, AzureDocumentDB, CosmosDB and AzureSQLDatabase
+# are experimental.
 engines:
   - PostgreSQL
   - MySQL
@@ -22,6 +23,8 @@ engines:
   - AmazonDocumentDB
   - AzureDocumentDB
   - CosmosDB
+  - SQLServer
+  - AzureSQLDatabase
 
 # Where the operator may read and write Secrets, and read ConfigMaps. Its own namespace is always
 # included. With clusterWide: false, list every namespace that holds a DatabaseServer or DatabaseUser.

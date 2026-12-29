@@ -70,6 +70,12 @@ func (d databaseResource) desired(kind externaldatabasesv1alpha1.Engine) engine.
 	if my := d.params.MySQL; my != nil {
 		db.Encoding, db.Collate = my.CharacterSet, my.Collation
 	}
+	if native := d.params.SQLServer; native != nil {
+		db.Collate = native.Collation
+		db.AzureSQL = engine.AzureSQLResources{
+			ServiceObjective: native.ServiceObjective, ElasticPool: native.ElasticPool, MaxSize: native.MaxSize,
+		}
+	}
 	if cosmos := d.params.CosmosDB; cosmos != nil && cosmos.Throughput != nil {
 		db.Throughput = &engine.Throughput{
 			Manual: ptr.Deref(cosmos.Throughput.Manual, 0), AutoscaleMax: ptr.Deref(cosmos.Throughput.AutoscaleMax, 0),
@@ -159,10 +165,14 @@ func (r *databaseManager) ensure(
 	}
 	if err := checkEngineBlocks(server.spec.Engine,
 		postgreSQLBlock(db.params.PostgreSQL != nil), mySQLBlock(db.params.MySQL != nil),
-		cosmosDBBlock(db.params.CosmosDB != nil)); err != nil {
+		cosmosDBBlock(db.params.CosmosDB != nil), sqlServerBlock(db.params.SQLServer != nil)); err != nil {
 		return fail(server, err)
 	}
 	desired = db.desired(server.spec.Engine)
+	if desired.AzureSQL != (engine.AzureSQLResources{}) && server.spec.Engine != externaldatabasesv1alpha1.EngineAzureSQLDatabase {
+		return fail(server, problemf(reasonInvalidConfiguration,
+			"serviceObjective, elasticPool and maxSize only apply to Azure SQL Database"))
+	}
 	eng, cfg, err := r.connection(ctx, server.spec, server.refNamespace)
 	if err != nil {
 		return fail(server, err)
@@ -281,6 +291,12 @@ func mongoDBBlock(present bool) engineBlock {
 
 func cosmosDBBlock(present bool) engineBlock {
 	return engineBlock{"cosmosdb", present, []externaldatabasesv1alpha1.Engine{externaldatabasesv1alpha1.EngineCosmosDB}}
+}
+
+func sqlServerBlock(present bool) engineBlock {
+	return engineBlock{sqlServerScheme, present, []externaldatabasesv1alpha1.Engine{
+		externaldatabasesv1alpha1.EngineSQLServer, externaldatabasesv1alpha1.EngineAzureSQLDatabase,
+	}}
 }
 
 // checkEngineBlocks refuses settings for another engine than that of the server.

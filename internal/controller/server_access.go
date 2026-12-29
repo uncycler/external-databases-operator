@@ -149,6 +149,8 @@ func (r *ServerAccess) engineConfig(
 	switch spec.Engine {
 	case externaldatabasesv1alpha1.EnginePostgreSQL:
 		cfg.MaintenanceDatabase = "postgres"
+	case externaldatabasesv1alpha1.EngineSQLServer, externaldatabasesv1alpha1.EngineAzureSQLDatabase:
+		cfg.MaintenanceDatabase = "master"
 	case externaldatabasesv1alpha1.EngineMariaDB:
 		if slices.Contains(spec.AuthMethods, externaldatabasesv1alpha1.AuthMethodPassword) {
 			cfg.PasswordPlugin = string(externaldatabasesv1alpha1.MariaDBEd25519)

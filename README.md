@@ -4,15 +4,15 @@ A Kubernetes operator that manages databases, users and permissions on database
 servers it does not run, and delivers credentials that pods can mount directly.
 
 > **Status: early development.** The operator manages databases and users on
-> PostgreSQL, MySQL, MariaDB and MongoDB, and users on Redis, Valkey and OpenSearch, with
-> passwords or client certificates (mTLS). Amazon DocumentDB, Azure DocumentDB and Azure
-> Cosmos DB are experimental. The API can still change between releases. Version 0.0.1 only
-> has PostgreSQL.
+> PostgreSQL, MySQL, MariaDB, MongoDB and SQL Server, and users on Redis, Valkey and OpenSearch,
+> with passwords or client certificates (mTLS). Amazon DocumentDB, Azure DocumentDB, Azure
+> Cosmos DB and Azure SQL Database are experimental. The API can still change between releases.
+> Version 0.0.1 only has PostgreSQL.
 
 ## Goals
 
-- One API for PostgreSQL, MySQL, MariaDB, MongoDB, Redis/Valkey and OpenSearch
-- mTLS, passwords over verified TLS, and AWS IAM, declared per server and never
+- One API for PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, Redis/Valkey and OpenSearch
+- mTLS, passwords over verified TLS, Microsoft Entra ID and AWS IAM, declared per server and never
   silently downgraded
 - One Secret per user, mounted as a normal volume
 
@@ -78,6 +78,7 @@ metrics:
   [PostgreSQL](docs/engines/postgresql.md),
   [MySQL and MariaDB](docs/engines/mysql.md),
   [MongoDB](docs/engines/mongodb.md),
+  [SQL Server](docs/engines/sqlserver.md),
   [Redis and Valkey](docs/engines/redis.md), and
   [OpenSearch](docs/engines/opensearch.md) guides.
 
@@ -121,6 +122,8 @@ signatures, your own CA and metrics.
 - [MySQL and MariaDB](docs/engines/mysql.md)
 - [MongoDB](docs/engines/mongodb.md)
 - [Amazon DocumentDB, Azure DocumentDB and Azure Cosmos DB](docs/engines/documentdb-cosmosdb.md)
+- [SQL Server](docs/engines/sqlserver.md)
+- [Azure SQL Database](docs/engines/azure-sql-database.md)
 - [Redis and Valkey](docs/engines/redis.md)
 - [OpenSearch](docs/engines/opensearch.md)
 - [Design](docs/design.md)
@@ -136,6 +139,9 @@ make test                 # tests against a local API server and real databases 
 make lint                 # golangci-lint
 make help                 # every other target
 ```
+
+The tests also run SQL Server, Developer edition. By running them, you accept
+[Microsoft's licence](https://go.microsoft.com/fwlink/?linkid=857698) for it.
 
 ## License
 

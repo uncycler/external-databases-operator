@@ -50,7 +50,7 @@ const (
 )
 
 // Engine is a supported database engine.
-// +kubebuilder:validation:Enum=PostgreSQL;MySQL;MariaDB;Redis;Valkey;OpenSearch;MongoDB;AmazonDocumentDB;AzureDocumentDB;CosmosDB
+// +kubebuilder:validation:Enum=PostgreSQL;MySQL;MariaDB;Redis;Valkey;OpenSearch;MongoDB;AmazonDocumentDB;AzureDocumentDB;CosmosDB;SQLServer;AzureSQLDatabase
 type Engine string
 
 const (
@@ -67,10 +67,14 @@ const (
 	EngineAzureDocumentDB Engine = "AzureDocumentDB"
 	// EngineCosmosDB is Azure Cosmos DB for MongoDB with request units. It is experimental.
 	EngineCosmosDB Engine = "CosmosDB"
+	// EngineSQLServer is Microsoft SQL Server, wherever it runs, except for Azure SQL Database.
+	EngineSQLServer Engine = "SQLServer"
+	// EngineAzureSQLDatabase is Azure SQL Database. It is experimental.
+	EngineAzureSQLDatabase Engine = "AzureSQLDatabase"
 )
 
 // AuthMethod is a way of authenticating to a server.
-// +kubebuilder:validation:Enum=MTLS;Password
+// +kubebuilder:validation:Enum=MTLS;Password;EntraID
 type AuthMethod string
 
 const (
@@ -78,6 +82,9 @@ const (
 	AuthMethodMTLS AuthMethod = "MTLS"
 	// AuthMethodPassword authenticates with a password.
 	AuthMethodPassword AuthMethod = "Password"
+	// AuthMethodEntraID authenticates with an identity of Microsoft Entra ID, which the pod must have. The
+	// operator holds no credentials for it.
+	AuthMethodEntraID AuthMethod = "EntraID"
 )
 
 // DeletionPolicy decides what happens on the server when a resource is deleted.

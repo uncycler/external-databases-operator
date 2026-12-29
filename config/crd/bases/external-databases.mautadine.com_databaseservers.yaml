@@ -63,6 +63,7 @@ spec:
                     enum:
                     - MTLS
                     - Password
+                    - EntraID
                     type: string
                   secretRef:
                     description: 'secretRef holds the credentials: the key password
@@ -98,6 +99,7 @@ spec:
                   enum:
                   - MTLS
                   - Password
+                  - EntraID
                   type: string
                 maxItems: 8
                 minItems: 1
@@ -143,8 +145,9 @@ spec:
                 type: array
                 x-kubernetes-list-type: atomic
               engine:
-                description: engine run by the server. AmazonDocumentDB, AzureDocumentDB
-                  and CosmosDB are experimental.
+                description: |-
+                  engine run by the server. AmazonDocumentDB, AzureDocumentDB, CosmosDB and AzureSQLDatabase are
+                  experimental.
                 enum:
                 - PostgreSQL
                 - MySQL
@@ -156,6 +159,8 @@ spec:
                 - AmazonDocumentDB
                 - AzureDocumentDB
                 - CosmosDB
+                - SQLServer
+                - AzureSQLDatabase
                 type: string
                 x-kubernetes-validations:
                 - message: engine is immutable
@@ -279,12 +284,20 @@ spec:
                 || (size(self.endpoints) == 1 && !has(self.endpoints[0].port))'
             - message: this engine does not support MTLS
               rule: '!(self.engine in [''AmazonDocumentDB'', ''AzureDocumentDB'',
-                ''CosmosDB'']) || (self.admin.authMethod != ''MTLS'' && !self.authMethods.exists(m,
-                m == ''MTLS''))'
+                ''CosmosDB'', ''SQLServer'', ''AzureSQLDatabase'']) || (self.admin.authMethod
+                != ''MTLS'' && !self.authMethods.exists(m, m == ''MTLS''))'
             - message: MTLS cannot be used when TLS is disabled
               rule: '!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure
                 != ''DisableTLS'' || (self.admin.authMethod != ''MTLS'' && !self.authMethods.exists(m,
                 m == ''MTLS''))'
+            - message: EntraID only applies to AzureSQLDatabase
+              rule: self.engine == 'AzureSQLDatabase' || !self.authMethods.exists(m,
+                m == 'EntraID')
+            - message: the admin cannot use EntraID
+              rule: self.admin.authMethod != 'EntraID'
+            - message: EntraID needs TLS with a verified certificate
+              rule: '!has(self.tls) || !has(self.tls.insecure) || !self.authMethods.exists(m,
+                m == ''EntraID'')'
           status:
             description: status defines the observed state of DatabaseServer
             properties:

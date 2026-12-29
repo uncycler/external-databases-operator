@@ -36,6 +36,7 @@ import (
 	"github.com/uncycler/external-databases-operator/test/opensearchserver"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
 	"github.com/uncycler/external-databases-operator/test/redisserver"
+	"github.com/uncycler/external-databases-operator/test/sqlserver"
 	"github.com/uncycler/external-databases-operator/test/utils"
 )
 
@@ -883,6 +884,126 @@ spec:
 			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
 			run("delete", "database", "shop", "-n", ns, "--timeout=1m")
 			run("delete", "databaseserver", "mongodb", "-n", ns, "--timeout=1m")
+		})
+
+		It("should let a pod use SQL Server with a password, as in the guide", func() {
+			run := func(args ...string) string {
+				GinkgoHelper()
+				output, err := utils.Run(exec.Command("kubectl", args...))
+				Expect(err).NotTo(HaveOccurred())
+				return output
+			}
+			apply := func(manifest string) {
+				GinkgoHelper()
+				cmd := exec.Command("kubectl", "apply", "-f", "-")
+				cmd.Stdin = strings.NewReader(manifest)
+				_, err := utils.Run(cmd)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			const ns = "e2e-sqlserver"
+			const image = "mcr.microsoft.com/mssql/server:2022-latest"
+			run("create", "namespace", ns)
+			DeferCleanup(func() {
+				_, _ = utils.Run(exec.Command("kubectl", "delete", "namespace", ns, "--ignore-not-found", "--wait=false"))
+			})
+
+			By("running a server that only accepts connections with TLS")
+			serverCA, err := pgserver.NewCA()
+			Expect(err).NotTo(HaveOccurred())
+			cert, key, err := serverCA.Issue("sqlserver." + ns + ".svc")
+			Expect(err).NotTo(HaveOccurred())
+			run("create", "secret", "generic", "setup", "-n", ns,
+				"--from-literal=server.crt="+string(cert), "--from-literal=server.key="+string(key),
+				"--from-literal=mssql.conf=[network]\ntlscert = /setup/server.crt\ntlskey = /setup/server.key\n"+
+					"tlsprotocols = 1.2\nforceencryption = 1\n")
+			run("create", "configmap", "server-ca", "-n", ns, "--from-literal=ca.crt="+string(serverCA.PEM))
+			run("create", "secret", "generic", "admin", "-n", ns, "--from-literal=password="+sqlserver.Password)
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: sqlserver, namespace: ` + ns + `, labels: {app: sqlserver}}
+spec:
+  containers:
+    - name: sqlserver
+      image: ` + image + `
+      env:
+        - {name: ACCEPT_EULA, value: "Y"}
+        - {name: MSSQL_PID, value: Developer}
+        - {name: MSSQL_SA_PASSWORD, value: ` + sqlserver.Password + `}
+        - {name: MSSQL_MEMORY_LIMIT_MB, value: "1536"}
+      volumeMounts:
+        - {name: setup, mountPath: /setup}
+        - {name: setup, mountPath: /var/opt/mssql/mssql.conf, subPath: mssql.conf}
+      readinessProbe:
+        exec: {command: [/opt/mssql-tools18/bin/sqlcmd, -C, -U, sa, -P, ` + sqlserver.Password + `, -Q, SELECT 1]}
+        periodSeconds: 3
+        timeoutSeconds: 5
+  volumes: [{name: setup, secret: {secretName: setup}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: sqlserver, namespace: ` + ns + `}
+spec: {selector: {app: sqlserver}, ports: [{port: 1433}]}
+`)
+			run("wait", "pod/sqlserver", "-n", ns, "--for=condition=Ready", "--timeout=5m")
+			run("exec", "sqlserver", "-n", ns, "--", "/opt/mssql-tools18/bin/sqlcmd", "-b", "-C", "-U", "sa", "-P", sqlserver.Password,
+				"-Q", sqlserver.Setup)
+			apply(`
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseServer
+metadata: {name: sqlserver, namespace: ` + ns + `}
+spec:
+  engine: SQLServer
+  endpoints: [{host: sqlserver.` + ns + `.svc}]
+  tls: {caRef: {kind: ConfigMap, name: server-ca}}
+  admin: {username: ` + sqlserver.AdminUser + `, authMethod: Password, secretRef: {name: admin}}
+  authMethods: [Password]
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: Database
+metadata: {name: shop, namespace: ` + ns + `}
+spec:
+  serverRef: {name: sqlserver}
+  deletionPolicy: Delete
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseUser
+metadata: {name: app, namespace: ` + ns + `}
+spec:
+  serverRef: {name: sqlserver}
+  grants: [{databaseRef: {name: shop}, access: Owner}]
+`)
+			run("wait", "databaseuser/app", "-n", ns, "--for=condition=Ready", "--timeout=4m")
+
+			By("logging in from a pod that verifies the server")
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: ` + ns + `}
+spec:
+  restartPolicy: Never
+  securityContext: {runAsUser: 1000, runAsNonRoot: true, fsGroup: 1000}
+  containers:
+    - name: client
+      image: ` + image + `
+      command:
+        - bash
+        - -ec
+        - |
+          export HOME=/tmp PATH="$PATH:/opt/mssql-tools18/bin"
+          export SSL_CERT_FILE=/credentials/ca.crt SQLCMDPASSWORD="$(cat /credentials/password)"
+          sqlcmd -b -S "tcp:$(cat /credentials/host),$(cat /credentials/port)" \
+            -d "$(cat /credentials/database)" -U "$(cat /credentials/username)" -Q "
+              CREATE TABLE orders (total int); INSERT orders VALUES (42);
+              SELECT CONCAT('total: ', total, ' for ', SUSER_SNAME()) FROM orders"
+      volumeMounts: [{name: credentials, mountPath: /credentials, readOnly: true}]
+  volumes: [{name: credentials, secret: {secretName: app, defaultMode: 0440}}]
+`)
+			run("wait", "pod/client", "-n", ns, "--for=jsonpath={.status.phase}=Succeeded", "--timeout=2m")
+			Expect(run("logs", "client", "-n", ns)).To(ContainSubstring("total: 42 for " + ns + "-app"))
+			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
+			run("delete", "database", "shop", "-n", ns, "--timeout=1m")
+			run("delete", "databaseserver", "sqlserver", "-n", ns, "--timeout=1m")
 		})
 
 		It("should let a pod log in to OpenSearch with a client certificate, as in the guide", func() {

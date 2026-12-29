@@ -79,6 +79,7 @@ spec:
                 enum:
                 - MTLS
                 - Password
+                - EntraID
                 type: string
               certificate:
                 description: certificate configures client certificates. Only used
@@ -103,6 +104,19 @@ spec:
                 - Retain
                 - Delete
                 type: string
+              entraID:
+                description: entraID names the identity of the pod. Only used with
+                  EntraID.
+                properties:
+                  clientID:
+                    description: clientID of the managed identity or app registration
+                      that the pod gets through workload identity.
+                    maxLength: 36
+                    pattern: ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$
+                    type: string
+                required:
+                - clientID
+                type: object
               grants:
                 description: grants of permission presets. The first one sets the
                   database in the credentials Secret.
@@ -665,6 +679,143 @@ spec:
                 x-kubernetes-validations:
                 - message: serverRef is immutable
                   rule: self == oldSelf
+              sqlserver:
+                description: sqlserver holds native permissions on SQL Server and
+                  Azure SQL Database.
+                properties:
+                  grants:
+                    description: grants of native permissions, added to the presets
+                      in spec.grants.
+                    items:
+                      description: SQLServerGrant gives native permissions on a database,
+                        a schema or some of its objects.
+                      properties:
+                        databaseRef:
+                          description: databaseRef is the database to grant permissions
+                            on. It must be on the user's server.
+                          properties:
+                            kind:
+                              default: Database
+                              description: kind of the database.
+                              enum:
+                              - Database
+                              - ClusterDatabase
+                              type: string
+                            name:
+                              description: name of the database resource, not of the
+                                database on the server.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        objects:
+                          description: |-
+                            objects are tables, views, procedures or functions. When unset, the grant covers everything in the
+                            schema, including future objects.
+                          items:
+                            maxLength: 128
+                            minLength: 1
+                            type: string
+                          maxItems: 128
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        permissions:
+                          description: permissions to grant.
+                          items:
+                            description: SQLServerPermission is a native SQL Server
+                              permission.
+                            enum:
+                            - SELECT
+                            - INSERT
+                            - UPDATE
+                            - DELETE
+                            - EXECUTE
+                            - REFERENCES
+                            - VIEW DEFINITION
+                            - ALTER
+                            - VIEW CHANGE TRACKING
+                            - CREATE TABLE
+                            - CREATE VIEW
+                            - CREATE PROCEDURE
+                            - CREATE FUNCTION
+                            - CREATE TYPE
+                            - CREATE SCHEMA
+                            - UNMASK
+                            type: string
+                          maxItems: 16
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        schema:
+                          description: |-
+                            schema to grant permissions on, or that holds the objects. When unset, the grant covers the whole
+                            database.
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                      required:
+                      - databaseRef
+                      - permissions
+                      type: object
+                      x-kubernetes-validations:
+                      - message: objects need a schema
+                        rule: '!has(self.objects) || has(self.schema)'
+                      - message: this permission needs a schema
+                        rule: has(self.schema) || !self.permissions.exists(p, p in
+                          ['ALTER', 'VIEW CHANGE TRACKING'])
+                      - message: this permission only applies to whole databases
+                        rule: '!has(self.schema) || !self.permissions.exists(p, p.startsWith(''CREATE
+                          '') || p == ''UNMASK'')'
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  roles:
+                    description: roles that the user becomes a member of.
+                    items:
+                      description: SQLServerRole is an existing role in a database.
+                      properties:
+                        databaseRef:
+                          description: databaseRef is the database that has the role.
+                            It must be on the user's server.
+                          properties:
+                            kind:
+                              default: Database
+                              description: kind of the database.
+                              enum:
+                              - Database
+                              - ClusterDatabase
+                              type: string
+                            name:
+                              description: name of the database resource, not of the
+                                database on the server.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        role:
+                          description: |-
+                            role is the name of a custom role, or one of db_datareader, db_datawriter, db_ddladmin,
+                            db_denydatareader and db_denydatawriter. Roles that administer the database or its users are refused.
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                          x-kubernetes-validations:
+                          - message: roles that administer the database are not allowed
+                            rule: '!(self.lowerAscii() in [''db_owner'', ''db_securityadmin'',
+                              ''db_accessadmin'', ''db_backupoperator'', ''public''])'
+                      required:
+                      - databaseRef
+                      - role
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               username:
                 description: |-
                   username on the server. Defaults to <namespace>-<name>, shortened with a hash when it is too
@@ -683,7 +834,9 @@ spec:
             x-kubernetes-validations:
             - message: only one engine block is allowed
               rule: '[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch),
-                has(self.mongodb)].filter(b, b).size() <= 1'
+                has(self.mongodb), has(self.sqlserver)].filter(b, b).size() <= 1'
+            - message: EntraID needs entraID.clientID
+              rule: '!has(self.authMethod) || self.authMethod != ''EntraID'' || has(self.entraID)'
           status:
             description: status defines the observed state of DatabaseUser
             properties:
@@ -692,6 +845,7 @@ spec:
                 enum:
                 - MTLS
                 - Password
+                - EntraID
                 type: string
               certificateExpiresAt:
                 description: certificateExpiresAt is when the current client certificate
@@ -758,6 +912,14 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              databases:
+                description: |-
+                  databases that may hold the user on the server. Only reported for Azure SQL Database, where the
+                  operator does not look in every database, since that would wake up those that are paused.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
               observedGeneration:
                 description: observedGeneration is the generation last handled by
                   the operator.
