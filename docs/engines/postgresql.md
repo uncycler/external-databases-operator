@@ -12,6 +12,18 @@ CREATE ROLE external_databases_operator LOGIN CREATEROLE CREATEDB PASSWORD '...'
 Store the password under the key `password` in a Secret, in the namespace of the
 `DatabaseServer`, or in the operator's namespace for a `ClusterDatabaseServer`.
 
+The Secret can also be one that another tool made. Name the keys if they differ, and leave out
+`admin.username` if the Secret has it:
+
+```yaml
+admin:
+  authMethod: Password
+  secretRef: {name: existing, usernameKey: user, passwordKey: pass}
+```
+
+This works for every engine. At AWS and Azure, the operator can also log in
+[without any password](../cloud-identity.md).
+
 To use a client certificate instead, leave out the password and store `tls.crt`
 and `tls.key`. The certificate's common name must be the role name.
 
@@ -112,13 +124,47 @@ For each `Database` or `ClusterDatabase`, the operator creates:
   database. Its comment holds the ID of the resource. **Do not remove that
   text**: it is how the operator recognises its own databases.
 - the database, from `template0`. Changes made to `template1` do not apply.
-- the listed schemas and extensions. Without a superuser, only extensions that
-  PostgreSQL marks as trusted can be installed.
+- the listed schemas and [extensions](#extensions).
 
 New databases do not accept connections from every role, unlike PostgreSQL's
 default. Removing a schema or an extension from the resource does not drop it.
 
 If someone drops the database by hand, the operator creates it again, empty.
+
+### Extensions
+
+```yaml
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: Database
+metadata:
+  name: shop
+spec:
+  serverRef: {name: pg}
+  postgresql:
+    schemas: [app]
+    extensions:
+      - name: pg_trgm
+      - name: hstore
+        schema: app
+        version: "1.8"
+```
+
+- `schema` defaults to `public`, unless the extension chooses its own.
+- Changing `version` updates the extension. Without it, the operator never updates one.
+- List an extension after those that it requires.
+- **Removing an extension from the list does not uninstall it**, because that can delete data.
+
+The server decides what can be installed. The operator reports `ExtensionUnavailable` with the reason, and
+still installs the others.
+
+| Server | What the operator can install |
+|---|---|
+| Your own | Extensions that PostgreSQL marks as trusted, or all of them if the operator is a superuser |
+| Amazon RDS and Aurora | Trusted ones. For others that RDS supports, run `GRANT rds_superuser TO external_databases_operator`. The parameter `rds.allowed_extensions` can limit both |
+| Azure Database for PostgreSQL | Those listed in the server parameter `azure.extensions`, which is empty at first. The operator must be an admin of the server for some |
+
+Some extensions, such as `pg_stat_statements`, also need the server parameter `shared_preload_libraries`, and a
+restart.
 
 ### Adopting an existing database
 
@@ -143,6 +189,7 @@ By default, deleting the resource keeps the database. With
 
 | `Ready` reason | Meaning |
 |---|---|
+| `ExtensionUnavailable` | The server refused an extension. The rest is in place |
 | `AlreadyExists` | The database or its owner role exists, and adoption was not requested |
 | `OwnershipLost` | Another resource took the database over |
 | `SettingsMismatch` | The existing database has another encoding or locale |

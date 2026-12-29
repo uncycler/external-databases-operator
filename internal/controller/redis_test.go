@@ -75,7 +75,7 @@ var _ = Describe("Redis and Valkey", func() {
 				},
 				Admin: externaldatabasesv1alpha1.AdminAccess{
 					Username: redisserver.AdminUser, AuthMethod: password,
-					SecretRef: externaldatabasesv1alpha1.SecretReference{Name: "db-admin"},
+					SecretRef: &externaldatabasesv1alpha1.AdminSecretReference{Name: "db-admin"},
 				},
 				AuthMethods: methods,
 			},

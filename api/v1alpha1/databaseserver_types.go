@@ -84,22 +84,83 @@ type ServerTLS struct {
 	Insecure InsecureMode `json:"insecure,omitempty"`
 }
 
+// AdminSecretReference names a Secret with the credentials of the admin. It is read from the resource's own
+// namespace, or from the operator's namespace when the resource is cluster-wide.
+type AdminSecretReference struct {
+	// name of the Secret.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name"`
+
+	// usernameKey is the key that holds the username. Set it instead of username.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	UsernameKey string `json:"usernameKey,omitempty"`
+
+	// passwordKey is the key that holds the password. Defaults to password.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	PasswordKey string `json:"passwordKey,omitempty"`
+}
+
+// AWSAdminIdentity selects the AWS identity of the operator.
+type AWSAdminIdentity struct {
+	// region of the server. Only needed when the host name does not tell, as those of Amazon RDS do.
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[a-z0-9-]+$`
+	// +optional
+	Region string `json:"region,omitempty"`
+
+	// roleARN is a role that the operator assumes first. Defaults to the role of its own pod.
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^arn:[a-z0-9-]+:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$`
+	// +optional
+	RoleARN string `json:"roleARN,omitempty"`
+}
+
+// EntraAdminIdentity selects the identity of the operator in Microsoft Entra ID.
+type EntraAdminIdentity struct {
+	// clientID of a managed identity or app registration that trusts the ServiceAccount of the operator.
+	// +kubebuilder:validation:Pattern=`^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$`
+	// +required
+	ClientID string `json:"clientID"`
+}
+
 // AdminAccess is how the operator itself logs in to the server.
+// +kubebuilder:validation:XValidation:rule="(self.authMethod in ['Password', 'MTLS']) == has(self.secretRef)",message="Password and MTLS need secretRef, and the other methods cannot have it"
+// +kubebuilder:validation:XValidation:rule="has(self.username) != (has(self.secretRef) && has(self.secretRef.usernameKey))",message="set either username or secretRef.usernameKey"
+// +kubebuilder:validation:XValidation:rule="!has(self.secretRef) || !has(self.secretRef.passwordKey) || self.authMethod == 'Password'",message="passwordKey only applies to Password"
+// +kubebuilder:validation:XValidation:rule="!has(self.awsIAM) || self.authMethod == 'AWSIAM'",message="awsIAM only applies to AWSIAM"
+// +kubebuilder:validation:XValidation:rule="!has(self.entraID) || self.authMethod == 'EntraID'",message="entraID only applies to EntraID"
 type AdminAccess struct {
 	// username of the admin account. No DatabaseUser may use this name with MTLS. On MongoDB with MTLS,
 	// it is the whole subject of the certificate, such as CN=operator,O=example.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
-	// +required
-	Username string `json:"username"`
+	// +optional
+	Username string `json:"username,omitempty"`
 
-	// authMethod used by the admin account.
+	// authMethod used by the admin account. AWSIAM and EntraID use the cloud identity of the operator, and
+	// are experimental. A DatabaseServer may only use them in the namespaces that the operator is
+	// configured for.
 	// +required
 	AuthMethod AuthMethod `json:"authMethod"`
 
-	// secretRef holds the credentials: the key password for Password, or tls.crt and tls.key for MTLS.
-	// +required
-	SecretRef SecretReference `json:"secretRef"`
+	// secretRef holds the credentials: a password for Password, or tls.crt and tls.key for MTLS.
+	// +optional
+	SecretRef *AdminSecretReference `json:"secretRef,omitempty"`
+
+	// awsIAM holds settings that only apply to AWSIAM.
+	// +optional
+	AWSIAM *AWSAdminIdentity `json:"awsIAM,omitempty"`
+
+	// entraID holds settings that only apply to EntraID. Without them, the operator uses the client ID that
+	// its ServiceAccount is annotated with.
+	// +optional
+	EntraID *EntraAdminIdentity `json:"entraID,omitempty"`
 }
 
 // PostgreSQLServer holds settings that only apply to PostgreSQL.
@@ -154,9 +215,11 @@ type MongoDBServer struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.mongodb) || !has(self.mongodb.srv) || !self.mongodb.srv || (size(self.endpoints) == 1 && !has(self.endpoints[0].port))",message="srv needs exactly one endpoint without a port"
 // +kubebuilder:validation:XValidation:rule="!(self.engine in ['AmazonDocumentDB', 'AzureDocumentDB', 'CosmosDB', 'SQLServer', 'AzureSQLDatabase']) || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="this engine does not support MTLS"
 // +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure != 'DisableTLS' || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="MTLS cannot be used when TLS is disabled"
-// +kubebuilder:validation:XValidation:rule="self.engine == 'AzureSQLDatabase' || !self.authMethods.exists(m, m == 'EntraID')",message="EntraID only applies to AzureSQLDatabase"
-// +kubebuilder:validation:XValidation:rule="self.admin.authMethod != 'EntraID'",message="the admin cannot use EntraID"
-// +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || !self.authMethods.exists(m, m == 'EntraID')",message="EntraID needs TLS with a verified certificate"
+// +kubebuilder:validation:XValidation:rule="self.engine == 'AzureSQLDatabase' || !self.authMethods.exists(m, m == 'EntraID')",message="users can only use EntraID on AzureSQLDatabase"
+// +kubebuilder:validation:XValidation:rule="!self.authMethods.exists(m, m == 'AWSIAM')",message="only the admin can use AWSIAM"
+// +kubebuilder:validation:XValidation:rule="self.admin.authMethod != 'AWSIAM' || self.engine in ['PostgreSQL', 'MySQL', 'MariaDB']",message="the admin can only use AWSIAM on PostgreSQL, MySQL and MariaDB"
+// +kubebuilder:validation:XValidation:rule="self.admin.authMethod != 'EntraID' || self.engine in ['PostgreSQL', 'MySQL', 'SQLServer', 'AzureSQLDatabase']",message="the admin can only use EntraID on PostgreSQL, MySQL, SQLServer and AzureSQLDatabase"
+// +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || !(self.admin.authMethod in ['EntraID', 'AWSIAM'] || self.authMethods.exists(m, m == 'EntraID'))",message="EntraID and AWSIAM need TLS with a verified certificate"
 type DatabaseServerSpec struct {
 	// engine run by the server. AmazonDocumentDB, AzureDocumentDB, CosmosDB and AzureSQLDatabase are
 	// experimental.
@@ -231,6 +294,10 @@ type DatabaseServerStatus struct {
 	// serverVersion reported by the server.
 	// +optional
 	ServerVersion string `json:"serverVersion,omitempty"`
+
+	// adminUsername is the account that the operator last used on the server.
+	// +optional
+	AdminUsername string `json:"adminUsername,omitempty"`
 
 	// clientCA is the fingerprint of the CA that signs the certificates of this server's users.
 	// +optional

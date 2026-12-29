@@ -180,12 +180,23 @@ func (r *userManager) checkAdminNames(ctx context.Context, name, subject string)
 		return problemf(reasonUsernameConflict,
 			"%q is the admin account of %s, and a certificate with this name could open it", name, describe(kind, obj))
 	}
+	// The status has names that come from a Secret.
+	isAdmin := func(
+		spec *externaldatabasesv1alpha1.DatabaseServerSpec, status *externaldatabasesv1alpha1.DatabaseServerStatus,
+	) bool {
+		for _, admin := range []string{spec.Admin.Username, status.AdminUsername} {
+			if admin != "" && (admin == name || admin == subject) {
+				return true
+			}
+		}
+		return false
+	}
 	servers := &externaldatabasesv1alpha1.DatabaseServerList{}
 	if err := r.List(ctx, servers); err != nil {
 		return err
 	}
 	for i := range servers.Items {
-		if slices.Contains([]string{name, subject}, servers.Items[i].Spec.Admin.Username) {
+		if isAdmin(&servers.Items[i].Spec, &servers.Items[i].Status) {
 			return refuse(kindDatabaseServer, &servers.Items[i])
 		}
 	}
@@ -194,7 +205,7 @@ func (r *userManager) checkAdminNames(ctx context.Context, name, subject string)
 		return err
 	}
 	for i := range clusterServers.Items {
-		if slices.Contains([]string{name, subject}, clusterServers.Items[i].Spec.Admin.Username) {
+		if isAdmin(&clusterServers.Items[i].Spec.DatabaseServerSpec, &clusterServers.Items[i].Status) {
 			return refuse(kindClusterDatabaseServer, &clusterServers.Items[i])
 		}
 	}

@@ -41,6 +41,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
+	"github.com/uncycler/external-databases-operator/internal/cloud"
 	"github.com/uncycler/external-databases-operator/internal/controller"
 	"github.com/uncycler/external-databases-operator/internal/engine/mongodb"
 	"github.com/uncycler/external-databases-operator/internal/engine/mysql"
@@ -95,7 +96,7 @@ func selectEngines(names string) (controller.Engines, error) {
 
 // nolint:gocyclo
 func main() {
-	var operatorNamespace, engineNames string
+	var operatorNamespace, engineNames, identityNamespaces string
 	var metricsAddr string
 	var metricsCertPath, metricsCertName, metricsCertKey string
 	var webhookCertPath, webhookCertName, webhookCertKey string
@@ -130,6 +131,9 @@ func main() {
 		"MongoDB,AmazonDocumentDB,AzureDocumentDB,CosmosDB,"+
 		"SQLServer,AzureSQLDatabase",
 		"Comma-separated list of database engines to enable.")
+	flag.StringVar(&identityNamespaces, "cloud-identity-namespaces", "",
+		"Comma-separated list of namespaces where a DatabaseServer may use the operator's own AWS or Azure identity. "+
+			"A ClusterDatabaseServer always may.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -255,6 +259,10 @@ func main() {
 		Client:            mgr.GetClient(),
 		Engines:           engines,
 		OperatorNamespace: operatorNamespace,
+		Tokens:            &cloud.Tokens{},
+	}
+	if identityNamespaces != "" {
+		access.IdentityNamespaces = strings.Split(identityNamespaces, ",")
 	}
 	if err := (&controller.DatabaseServerReconciler{
 		ServerAccess: access,

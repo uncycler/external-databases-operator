@@ -18,6 +18,7 @@ limitations under the License.
 package postgresql
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -79,6 +80,9 @@ func connect(ctx context.Context, cfg engine.Config, database string) (*pgx.Conn
 		return nil, fmt.Errorf("%w: PostgreSQL needs exactly one endpoint, got %d",
 			engine.ErrConnection, len(cfg.Endpoints))
 	}
+	if err := cfg.CheckToken(); err != nil {
+		return nil, err
+	}
 	endpoint := cfg.Endpoints[0]
 
 	// pgx only accepts configs made by ParseConfig, which also reads PG* environment variables and
@@ -94,7 +98,7 @@ func connect(ctx context.Context, cfg engine.Config, database string) (*pgx.Conn
 	}
 	pgxCfg.Database = database
 	pgxCfg.User = cfg.Username
-	pgxCfg.Password = cfg.Password
+	pgxCfg.Password = cmp.Or(cfg.Token, cfg.Password)
 	pgxCfg.RuntimeParams = map[string]string{
 		"application_name": applicationName,
 		// Users of a database could otherwise plant objects that the operator would run as admin.

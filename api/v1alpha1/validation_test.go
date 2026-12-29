@@ -84,7 +84,7 @@ func newServer(mutate func(*DatabaseServerSpec)) *DatabaseServer {
 		Admin: AdminAccess{
 			Username:   "operator",
 			AuthMethod: AuthMethodPassword,
-			SecretRef:  SecretReference{Name: "admin"},
+			SecretRef:  &AdminSecretReference{Name: "admin"},
 		},
 		AuthMethods: []AuthMethod{AuthMethodMTLS, AuthMethodPassword},
 	}}
@@ -211,19 +211,58 @@ var _ = Describe("DatabaseServer", func() {
 		}, ""),
 		Entry("Entra ID on SQL Server", func(s *DatabaseServerSpec) {
 			s.Engine, s.AuthMethods = EngineSQLServer, []AuthMethod{AuthMethodEntraID}
-		}, "EntraID only applies to AzureSQLDatabase"),
+		}, "users can only use EntraID on AzureSQLDatabase"),
 		Entry("Entra ID on PostgreSQL", func(s *DatabaseServerSpec) { s.AuthMethods = []AuthMethod{AuthMethodEntraID} },
-			"EntraID only applies to AzureSQLDatabase"),
+			"users can only use EntraID on AzureSQLDatabase"),
 		Entry("Entra ID on Azure SQL Database", func(s *DatabaseServerSpec) {
 			s.Engine, s.AuthMethods = EngineAzureSQLDatabase, []AuthMethod{AuthMethodEntraID, AuthMethodPassword}
 		}, ""),
 		Entry("Entra ID for the admin", func(s *DatabaseServerSpec) {
-			s.Engine, s.AuthMethods, s.Admin.AuthMethod = EngineAzureSQLDatabase, []AuthMethod{AuthMethodPassword}, AuthMethodEntraID
-		}, "the admin cannot use EntraID"),
+			s.Engine, s.AuthMethods = EngineAzureSQLDatabase, []AuthMethod{AuthMethodPassword}
+			s.Admin = AdminAccess{Username: "operator", AuthMethod: AuthMethodEntraID}
+		}, ""),
+		Entry("another client ID for the admin", func(s *DatabaseServerSpec) {
+			s.Admin = AdminAccess{Username: "operator", AuthMethod: AuthMethodEntraID,
+				EntraID: &EntraAdminIdentity{ClientID: "00112233-4455-6677-8899-AAbbccddeeff"}}
+		}, ""),
+		Entry("Entra ID for the admin of MariaDB", func(s *DatabaseServerSpec) {
+			s.Engine, s.Admin = EngineMariaDB, AdminAccess{Username: "operator", AuthMethod: AuthMethodEntraID}
+		}, "the admin can only use EntraID on"),
+		Entry("AWS IAM for the admin", func(s *DatabaseServerSpec) {
+			s.Admin = AdminAccess{Username: "operator", AuthMethod: AuthMethodAWSIAM,
+				AWSIAM: &AWSAdminIdentity{Region: "eu-west-3", RoleARN: "arn:aws:iam::123456789012:role/databases/operator"}}
+		}, ""),
+		Entry("a malformed role", func(s *DatabaseServerSpec) {
+			s.Admin = AdminAccess{Username: "operator", AuthMethod: AuthMethodAWSIAM, AWSIAM: &AWSAdminIdentity{RoleARN: "operator"}}
+		}, "should match"),
+		Entry("AWS IAM for the admin of MongoDB", func(s *DatabaseServerSpec) {
+			s.Engine, s.Admin = EngineMongoDB, AdminAccess{Username: "operator", AuthMethod: AuthMethodAWSIAM}
+		}, "the admin can only use AWSIAM on"),
+		Entry("AWS IAM for users", func(s *DatabaseServerSpec) { s.AuthMethods = []AuthMethod{AuthMethodAWSIAM} },
+			"only the admin can use AWSIAM"),
+		Entry("AWS IAM without verification", func(s *DatabaseServerSpec) {
+			s.AuthMethods, s.TLS = []AuthMethod{AuthMethodPassword}, &ServerTLS{Insecure: InsecureSkipVerify}
+			s.Admin = AdminAccess{Username: "operator", AuthMethod: AuthMethodAWSIAM}
+		}, "EntraID and AWSIAM need TLS"),
+		Entry("AWS IAM with a Secret", func(s *DatabaseServerSpec) { s.Admin.AuthMethod = AuthMethodAWSIAM }, "cannot have it"),
+		Entry("a password without a Secret", func(s *DatabaseServerSpec) { s.Admin.SecretRef = nil }, "need secretRef"),
+		Entry("AWS settings with a password", func(s *DatabaseServerSpec) { s.Admin.AWSIAM = &AWSAdminIdentity{} },
+			"awsIAM only applies to AWSIAM"),
+		Entry("Entra ID settings with a password", func(s *DatabaseServerSpec) {
+			s.Admin.EntraID = &EntraAdminIdentity{ClientID: "00112233-4455-6677-8899-AAbbccddeeff"}
+		}, "entraID only applies to EntraID"),
+		Entry("both from a Secret", func(s *DatabaseServerSpec) {
+			s.Admin.Username, s.Admin.SecretRef = "", &AdminSecretReference{Name: "admin", UsernameKey: "user", PasswordKey: "pass"}
+		}, ""),
+		Entry("two usernames", func(s *DatabaseServerSpec) { s.Admin.SecretRef.UsernameKey = "user" }, "set either username or"),
+		Entry("no username", func(s *DatabaseServerSpec) { s.Admin.Username = "" }, "set either username or"),
+		Entry("a password key with a certificate", func(s *DatabaseServerSpec) {
+			s.Admin.AuthMethod, s.Admin.SecretRef.PasswordKey = AuthMethodMTLS, "pass"
+		}, "passwordKey only applies to Password"),
 		Entry("Entra ID without verification", func(s *DatabaseServerSpec) {
 			s.Engine, s.AuthMethods = EngineAzureSQLDatabase, []AuthMethod{AuthMethodEntraID}
 			s.TLS = &ServerTLS{Insecure: InsecureSkipVerify}
-		}, "EntraID needs TLS"),
+		}, "EntraID and AWSIAM need TLS"),
 		Entry("password plugin on MySQL", func(s *DatabaseServerSpec) {
 			s.Engine, s.MySQL = EngineMySQL, &MySQLServer{PasswordPlugin: MariaDBNative}
 		}, "only applies to MariaDB"),

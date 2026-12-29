@@ -32,12 +32,19 @@ secretAccess:
   clusterWide: true
   namespaces: []
 
+# A ClusterDatabaseServer can use the operator's own AWS or Azure identity to log in. List the namespaces
+# where a DatabaseServer may do that too. Anyone who can create one there can then manage every server that
+# trusts this identity.
+cloudIdentity:
+  namespaces: []
+
 crds:
   install: true
   # Keep the CRDs, and with them every resource, when the chart is uninstalled.
   keep: true
 
 serviceAccount:
+  # For example eks.amazonaws.com/role-arn or azure.workload.identity/client-id.
   annotations: {}
 
 metrics:
@@ -60,6 +67,7 @@ resources:
 
 extraArgs: []
 podAnnotations: {}
+# Azure workload identity needs azure.workload.identity/use: "true".
 podLabels: {}
 nodeSelector: {}
 tolerations: []

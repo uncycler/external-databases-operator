@@ -322,6 +322,7 @@ func engineProblem(err error) error {
 		{engine.ErrOwnershipLost, reasonOwnershipLost},
 		{engine.ErrMismatch, reasonSettingsMismatch},
 		{engine.ErrNotAllowed, reasonNotAllowed},
+		{engine.ErrExtension, reasonExtensionUnavailable},
 		{engine.ErrUnsupportedServer, reasonUnsupportedServer},
 	} {
 		if errors.Is(err, known.err) {

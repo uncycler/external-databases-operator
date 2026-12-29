@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -29,10 +30,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
+	"github.com/uncycler/external-databases-operator/internal/cloud"
 	"github.com/uncycler/external-databases-operator/internal/engine"
 )
 
 const secretKeyPassword = "password"
+
+// TokenSource gets tokens for the operator's own identity at a cloud provider.
+type TokenSource interface {
+	RDS(ctx context.Context, request cloud.RDSRequest) (string, error)
+	Entra(ctx context.Context, request cloud.EntraRequest) (string, error)
+}
 
 // Engines maps the enabled engines to their implementation.
 type Engines map[externaldatabasesv1alpha1.Engine]engine.Engine
@@ -45,6 +53,10 @@ type ServerAccess struct {
 	ClientCA *ClientCAStore
 	// OperatorNamespace holds the Secrets and ConfigMaps referenced by cluster-wide servers.
 	OperatorNamespace string
+	Tokens            TokenSource
+	// IdentityNamespaces lists where a DatabaseServer may use the operator's cloud identity. Those that are
+	// cluster-wide always may.
+	IdentityNamespaces []string
 }
 
 // server is a resolved reference to a DatabaseServer or ClusterDatabaseServer.
@@ -178,16 +190,31 @@ func (r *ServerAccess) engineConfig(
 		return engine.Config{}, err
 	}
 
+	switch spec.Admin.AuthMethod {
+	case externaldatabasesv1alpha1.AuthMethodAWSIAM, externaldatabasesv1alpha1.AuthMethodEntraID:
+		cfg.Token, err = r.adminToken(ctx, spec, cfg, refNamespace)
+		return cfg, err
+	}
+	ref := spec.Admin.SecretRef
+	if ref == nil {
+		return engine.Config{}, problemf(reasonInvalidConfiguration, "admin.secretRef is missing")
+	}
 	secret := &corev1.Secret{}
-	if err := r.getReferenced(ctx, "Secret", refNamespace, spec.Admin.SecretRef.Name, secret); err != nil {
+	if err := r.getReferenced(ctx, "Secret", refNamespace, ref.Name, secret); err != nil {
 		return engine.Config{}, err
+	}
+	if ref.UsernameKey != "" {
+		if cfg.Username = string(secret.Data[ref.UsernameKey]); cfg.Username == "" {
+			return engine.Config{}, problemf(reasonInvalidConfiguration, "Secret %s/%s has no key %q",
+				refNamespace, secret.Name, ref.UsernameKey)
+		}
 	}
 	switch spec.Admin.AuthMethod {
 	case externaldatabasesv1alpha1.AuthMethodPassword:
-		cfg.Password = string(secret.Data[secretKeyPassword])
-		if cfg.Password == "" {
+		key := cmp.Or(ref.PasswordKey, secretKeyPassword)
+		if cfg.Password = string(secret.Data[key]); cfg.Password == "" {
 			return engine.Config{}, problemf(reasonInvalidConfiguration, "Secret %s/%s has no key %q",
-				refNamespace, secret.Name, secretKeyPassword)
+				refNamespace, secret.Name, key)
 		}
 	case externaldatabasesv1alpha1.AuthMethodMTLS:
 		if cfg.TLS == nil {
@@ -203,6 +230,49 @@ func (r *ServerAccess) engineConfig(
 		return engine.Config{}, problemf(reasonInvalidConfiguration, "unsupported admin authentication method %q", spec.Admin.AuthMethod)
 	}
 	return cfg, nil
+}
+
+// adminToken gets a token for the operator's own identity. Anyone who can use that identity can manage
+// every server that trusts it, so not everyone who can create a DatabaseServer may.
+func (r *ServerAccess) adminToken(
+	ctx context.Context, spec *externaldatabasesv1alpha1.DatabaseServerSpec, cfg engine.Config, refNamespace string,
+) (string, error) {
+	if refNamespace != r.OperatorNamespace && !slices.Contains(r.IdentityNamespaces, refNamespace) {
+		return "", problemf(reasonNotAllowed, "the cloud identity of the operator can only be used by a "+
+			"ClusterDatabaseServer, or in the namespaces that the operator is configured for")
+	}
+	if cfg.TLS == nil || cfg.TLS.InsecureSkipVerify {
+		return "", problemf(reasonInvalidConfiguration, "%s needs TLS with a verified certificate", spec.Admin.AuthMethod)
+	}
+	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	endpoint := cfg.Endpoints[0]
+	var token string
+	var err error
+	if spec.Admin.AuthMethod == externaldatabasesv1alpha1.AuthMethodAWSIAM {
+		request := cloud.RDSRequest{Host: endpoint.Host, Port: endpoint.Port, Username: cfg.Username}
+		if request.Port == 0 {
+			request.Port = clientSettings[spec.Engine].port
+		}
+		if aws := spec.Admin.AWSIAM; aws != nil {
+			request.Region, request.RoleARN = aws.Region, aws.RoleARN
+		}
+		token, err = r.Tokens.RDS(ctx, request)
+	} else {
+		request := cloud.EntraRequest{Host: endpoint.Host}
+		switch spec.Engine {
+		case externaldatabasesv1alpha1.EngineSQLServer, externaldatabasesv1alpha1.EngineAzureSQLDatabase:
+			request.Service = cloud.AzureSQL
+		}
+		if entra := spec.Admin.EntraID; entra != nil {
+			request.ClientID = entra.ClientID
+		}
+		token, err = r.Tokens.Entra(ctx, request)
+	}
+	if err != nil {
+		return "", problemf(reasonIdentityUnavailable, "%w", err)
+	}
+	return token, nil
 }
 
 // tlsConfig returns nil only when TLS is explicitly disabled.

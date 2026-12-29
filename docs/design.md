@@ -19,7 +19,7 @@ run in Kubernetes by another operator. The operator never provisions servers.
 
 - Services whose users are managed through a provider API, such as MongoDB Atlas
   or AWS ElastiCache
-- GCP IAM authentication, and Microsoft Entra ID on other engines than Azure SQL Database
+- GCP IAM authentication, and users with Microsoft Entra ID on other engines than Azure SQL Database
 - Elasticsearch
 - A webhook that injects credentials into pods
 - Out-of-process engine plugins
@@ -128,9 +128,9 @@ reports failures. It never falls back to a weaker method on its own.
 | Method | Engines in v1 |
 |---|---|
 | mTLS | All, except SQL Server, Azure SQL Database, Amazon DocumentDB, Azure DocumentDB and Cosmos DB |
-| Microsoft Entra ID | Azure SQL Database |
+| Microsoft Entra ID | Azure SQL Database. For the operator, also PostgreSQL, MySQL and SQL Server at Azure |
 | Generated password over verified TLS | All |
-| AWS IAM | RDS PostgreSQL and MySQL |
+| AWS IAM | For the operator, PostgreSQL, MySQL and MariaDB on Amazon RDS. For users, planned |
 
 - On MySQL and MariaDB, the certificate is a requirement attached to an account, not
   the identity itself. The account requires both the subject and the issuing CA, so
@@ -152,7 +152,14 @@ reports failures. It never falls back to a weaker method on its own.
 - With Entra ID, the pod logs in with its own workload identity, and the resource names the client ID.
   The operator only creates the user. It never uses its own identity, never handles a token, and cannot
   check the login, which the status says.
-- With AWS IAM, the operator configures the database user. IAM policies and pod
+- The operator itself logs in with a password or a certificate from a Secret, or with its own cloud
+  identity: `AWSIAM` through IRSA or EKS Pod Identity, and `EntraID` through Azure workload identity. This
+  identity is only for managing databases, users and permissions. Applications never get it or its tokens.
+- Only cluster-wide servers may use the operator's identity by default, since whoever can use it can manage
+  every server that trusts it. A token of Entra ID works on every such server, so the operator only sends
+  it to host names of Azure. A token of AWS only works for one account on one host.
+- The identity of the node is never used, so that a missing identity shows up as an error.
+- For users with AWS IAM, which are not implemented yet, the operator configures the database user. IAM policies and pod
   identity belong to the platform team, and the application generates its token.
 
 The server's certificate and hostname are always verified, with a configurable
@@ -304,7 +311,8 @@ still maintain, tested in CI.
 4. OpenSearch
 5. MongoDB
 6. SQL Server
-7. AWS IAM
+7. Cloud identities for the operator
+8. AWS IAM, and Entra ID on PostgreSQL and MySQL, for users
 
 Every engine must pass the same shared test suite against real servers in
 containers.

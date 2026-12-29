@@ -24,6 +24,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 )
 
 var (
@@ -40,6 +41,8 @@ var (
 	// ErrUnsupportedServer means the server is another product or version than the engine can manage, or
 	// lacks something it needs.
 	ErrUnsupportedServer = errors.New("unsupported server")
+	// ErrExtension means that the server refused to install an extension.
+	ErrExtension = errors.New("extension not installed")
 	// ErrNotAllowed means the operator refuses to manage the object, whatever the request.
 	ErrNotAllowed = errors.New("refusing to manage")
 )
@@ -58,8 +61,11 @@ type Config struct {
 	// They set ServerName themselves, because it differs per endpoint.
 	TLS      *tls.Config
 	Username string
-	// Password is empty when the admin logs in with a client certificate.
+	// Password is empty when the admin logs in with a client certificate or a token.
 	Password string
+	// Token is a short-lived token of a cloud provider, sent instead of a password. The server sees it in
+	// clear text, so it is only sent over TLS.
+	Token string
 	// MaintenanceDatabase is the database to connect to, on engines that need one.
 	MaintenanceDatabase string
 	// PasswordPlugin is how a MariaDB server checks the passwords of users. It is empty when no user has
@@ -74,6 +80,14 @@ type Config struct {
 	// UserDatabases lists the databases that may hold the user in question. It is only set for Azure SQL
 	// Database, where looking in every database would wake up those that are paused.
 	UserDatabases []string
+}
+
+// CheckToken refuses to send a token without TLS.
+func (c Config) CheckToken() error {
+	if c.Token != "" && (c.TLS == nil || c.TLS.InsecureSkipVerify) {
+		return fmt.Errorf("%w: a token may only be sent to a server with a verified certificate", ErrConnection)
+	}
+	return nil
 }
 
 // ServerInfo describes a server the operator logged in to.

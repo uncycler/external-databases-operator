@@ -170,7 +170,7 @@ func describeMySQL(kind externaldatabasesv1alpha1.Engine) {
 				},
 				Admin: externaldatabasesv1alpha1.AdminAccess{
 					Username: mysqlserver.AdminUser, AuthMethod: password,
-					SecretRef: externaldatabasesv1alpha1.SecretReference{Name: "db-admin"},
+					SecretRef: &externaldatabasesv1alpha1.AdminSecretReference{Name: "db-admin"},
 				},
 				AuthMethods: []externaldatabasesv1alpha1.AuthMethod{mtls, password},
 			},

@@ -60,6 +60,9 @@ session closes. `VIEW SERVER STATE` also shows the queries of everyone.
 Store the password under the key `password` in a Secret, in the namespace of the `DatabaseServer`,
 or in the operator's namespace for a `ClusterDatabaseServer`.
 
+On Azure SQL Managed Instance, the operator can also log in
+[with its own identity](../cloud-identity.md#azure).
+
 **Never use `sa` or a member of `sysadmin` or `securityadmin`.** Even so, protect this Secret:
 
 - The account owns the databases it creates, so it can read their data.

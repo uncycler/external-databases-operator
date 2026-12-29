@@ -78,8 +78,9 @@ func (e Engine) EnsureDatabase(
 	if err != nil {
 		return engine.DatabaseState{}, err
 	}
+	var created bool
 	if info.name == "" {
-		if err := c.createDatabase(ctx, db); err != nil {
+		if created, err = c.createDatabase(ctx, db); err != nil {
 			return engine.DatabaseState{}, err
 		}
 		if info, err = c.readDatabase(ctx, db.Name); err != nil {
@@ -102,7 +103,7 @@ func (e Engine) EnsureDatabase(
 
 	var owner mark
 	if err := c.in(ctx, db.Name, func(d *conn) error {
-		if owner, err = d.claimDatabase(ctx, db); err != nil || !e.Azure {
+		if owner, err = d.claimDatabase(ctx, db, created); err != nil || !e.Azure {
 			return err
 		}
 		return d.checkMaxSize(ctx, c, db)
@@ -117,7 +118,8 @@ func (e Engine) EnsureDatabase(
 	return engine.DatabaseState{Adopted: owner.origin == originAdopted}, nil
 }
 
-func (c *conn) createDatabase(ctx context.Context, db engine.Database) error {
+// createDatabase reports whether this call created the database, and not someone else at the same time.
+func (c *conn) createDatabase(ctx context.Context, db engine.Database) (bool, error) {
 	statement := `CREATE DATABASE ` + identifier(db.Name)
 	if db.Collate != "" {
 		// The server only takes a bare word here. The API restricts what it can be.
@@ -126,7 +128,7 @@ func (c *conn) createDatabase(ctx context.Context, db engine.Database) error {
 	if c.engine.Azure {
 		size := db.AzureSQL
 		if size.ServiceObjective == "" && size.ElasticPool == "" {
-			return fmt.Errorf("%w database %q, because Azure would choose what it costs: set serviceObjective or elasticPool",
+			return false, fmt.Errorf("%w database %q, because Azure would choose what it costs: set serviceObjective or elasticPool",
 				engine.ErrNotAllowed, db.Name)
 		}
 		options := []string{serviceObjective(size)}
@@ -137,16 +139,16 @@ func (c *conn) createDatabase(ctx context.Context, db engine.Database) error {
 	}
 	err := c.exec(ctx, statement)
 	if hasCode(err, codeDatabaseExists) {
-		return nil // someone else was faster, and the caller finds out who
+		return false, nil // someone else was faster, and the caller finds out who
 	}
 	if err != nil {
-		return fmt.Errorf("creating database: %w", err)
+		return false, fmt.Errorf("creating database: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 // claimDatabase records the owner of the current database, if the resource may have it.
-func (c *conn) claimDatabase(ctx context.Context, db engine.Database) (mark, error) {
+func (c *conn) claimDatabase(ctx context.Context, db engine.Database, created bool) (mark, error) {
 	// Another resource may be doing the same. The lock ends with the session if anything goes wrong.
 	if err := c.exec(ctx, `DECLARE @result int;
 		EXEC @result = sys.sp_getapplock @Resource = @p1, @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = 30000;
@@ -159,8 +161,8 @@ func (c *conn) claimDatabase(ctx context.Context, db engine.Database) (mark, err
 	}
 	current := parseMark(value)
 	var want mark
-	var unfinished bool
-	if current == nil {
+	unfinished := created && current == nil
+	if current == nil && !created {
 		if unfinished, err = c.unfinished(ctx); err != nil {
 			return mark{}, err
 		}

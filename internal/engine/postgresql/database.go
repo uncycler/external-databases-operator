@@ -379,14 +379,37 @@ func ensureContents(ctx context.Context, cfg engine.Config, db engine.Database) 
 			return fmt.Errorf("creating schema %q: %w", schema, err)
 		}
 	}
+	// One that the server refuses must not keep the others from being installed.
+	var problems []error
 	for _, extension := range db.Extensions {
-		if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 			return ensureExtension(ctx, tx, extension)
-		}); err != nil {
+		})
+		if conn.IsClosed() {
 			return fmt.Errorf("installing extension %q: %w", extension.Name, err)
 		}
+		if err != nil {
+			problems = append(problems, fmt.Errorf("%w: %q: %w", engine.ErrExtension, extension.Name, explainExtension(err)))
+		}
 	}
-	return nil
+	return errors.Join(problems...)
+}
+
+// explainExtension adds what the admin of the server can do about it.
+func explainExtension(err error) error {
+	refused, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok {
+		return err
+	}
+	switch {
+	case strings.HasPrefix(refused.Message, "required extension"):
+		return fmt.Errorf("%w: list that one before it", err)
+	case refused.Hint != "":
+		return fmt.Errorf("%w: %s", err, refused.Hint)
+	case refused.Detail != "":
+		return fmt.Errorf("%w: %s", err, refused.Detail)
+	}
+	return err
 }
 
 func ensureExtension(ctx context.Context, tx pgx.Tx, extension engine.Extension) error {

@@ -213,7 +213,7 @@ func (r *userManager) ensure(
 	}
 
 	login := admin
-	login.Username, login.Password = desired.Name, ""
+	login.Username, login.Password, login.Token = desired.Name, "", ""
 	if creds.database != "" {
 		login.MaintenanceDatabase = creds.database
 	}

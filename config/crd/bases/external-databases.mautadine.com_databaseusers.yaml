@@ -80,6 +80,7 @@ spec:
                 - MTLS
                 - Password
                 - EntraID
+                - AWSIAM
                 type: string
               certificate:
                 description: certificate configures client certificates. Only used
@@ -846,6 +847,7 @@ spec:
                 - MTLS
                 - Password
                 - EntraID
+                - AWSIAM
                 type: string
               certificateExpiresAt:
                 description: certificateExpiresAt is when the current client certificate

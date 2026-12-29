@@ -25,6 +25,13 @@
         "namespaces": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
       }
     },
+    "cloudIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespaces": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
+    },
     "crds": {
       "type": "object",
       "additionalProperties": false,

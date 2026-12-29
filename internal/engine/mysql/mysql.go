@@ -198,6 +198,9 @@ func open(ctx context.Context, cfg engine.Config) (*conn, error) {
 	if len(cfg.Endpoints) != 1 {
 		return nil, fmt.Errorf("%w: exactly one endpoint is needed, got %d", engine.ErrConnection, len(cfg.Endpoints))
 	}
+	if err := cfg.CheckToken(); err != nil {
+		return nil, err
+	}
 	endpoint := cfg.Endpoints[0]
 	port := endpoint.Port
 	if port == 0 {
@@ -208,6 +211,10 @@ func open(ctx context.Context, cfg engine.Config) (*conn, error) {
 	driverCfg := mysql.NewConfig()
 	driverCfg.Net, driverCfg.Addr = "tcp", net.JoinHostPort(endpoint.Host, strconv.Itoa(int(port)))
 	driverCfg.User, driverCfg.Passwd = cfg.Username, cfg.Password
+	if cfg.Token != "" {
+		// Cloud providers want the token as it is. A password must never be sent like that.
+		driverCfg.Passwd, driverCfg.AllowCleartextPasswords = cfg.Token, true
+	}
 	driverCfg.Logger = log
 	// The driver never continues without TLS when it is set here.
 	driverCfg.AllowFallbackToPlaintext = false

@@ -70,7 +70,7 @@ var _ = Describe("OpenSearch", func() {
 				},
 				Admin: externaldatabasesv1alpha1.AdminAccess{
 					Username: opensearchserver.AdminUser, AuthMethod: password,
-					SecretRef: externaldatabasesv1alpha1.SecretReference{Name: "db-admin"},
+					SecretRef: &externaldatabasesv1alpha1.AdminSecretReference{Name: "db-admin"},
 				},
 				AuthMethods: methods,
 			},

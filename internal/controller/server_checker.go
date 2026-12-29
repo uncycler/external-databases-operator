@@ -131,6 +131,7 @@ func (r *serverChecker) check(
 		return nil, err
 	}
 
+	status.AdminUsername = cfg.Username
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 	info, err := eng.Inspect(ctx, cfg)

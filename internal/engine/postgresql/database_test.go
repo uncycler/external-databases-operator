@@ -303,12 +303,22 @@ func TestRefusedDatabases(t *testing.T) {
 		f.databaseExists("a_template", true)
 		f.roleExists(pgserver.LimitedUser, true)
 
-		untrusted := database("untrusted")
-		untrusted.Extensions = []engine.Extension{{Name: "pageinspect"}}
-		_, err := Engine{}.EnsureDatabase(t.Context(), f.cfg, untrusted)
-		if err == nil || !strings.Contains(err.Error(), `installing extension "pageinspect"`) {
-			t.Errorf("got error %v", err)
+		refused := database("refused")
+		refused.Extensions = []engine.Extension{
+			{Name: "pageinspect"}, {Name: "no_such_extension"}, {Name: "earthdistance"}, {Name: "pg_trgm"},
 		}
+		_, err := Engine{}.EnsureDatabase(t.Context(), f.cfg, refused)
+		if !errors.Is(err, engine.ErrExtension) {
+			t.Fatalf("got error %v", err)
+		}
+		for _, want := range []string{
+			`"pageinspect"`, "superuser", `"no_such_extension"`, "not available", `"earthdistance"`, "list that one before it",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%q does not mention %q", err, want)
+			}
+		}
+		f.check("refused", `EXISTS (SELECT FROM pg_extension WHERE extname = 'pg_trgm')`)
 	})
 }
 

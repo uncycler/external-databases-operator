@@ -74,7 +74,7 @@ const (
 )
 
 // AuthMethod is a way of authenticating to a server.
-// +kubebuilder:validation:Enum=MTLS;Password;EntraID
+// +kubebuilder:validation:Enum=MTLS;Password;EntraID;AWSIAM
 type AuthMethod string
 
 const (
@@ -82,9 +82,11 @@ const (
 	AuthMethodMTLS AuthMethod = "MTLS"
 	// AuthMethodPassword authenticates with a password.
 	AuthMethodPassword AuthMethod = "Password"
-	// AuthMethodEntraID authenticates with an identity of Microsoft Entra ID, which the pod must have. The
-	// operator holds no credentials for it.
+	// AuthMethodEntraID authenticates with an identity of Microsoft Entra ID. For users, it is that of the
+	// pod, and the operator holds no credentials for it. For the admin, it is that of the operator.
 	AuthMethodEntraID AuthMethod = "EntraID"
+	// AuthMethodAWSIAM authenticates with an identity of AWS. For now, only the admin can use it.
+	AuthMethodAWSIAM AuthMethod = "AWSIAM"
 )
 
 // DeletionPolicy decides what happens on the server when a resource is deleted.
@@ -149,16 +151,6 @@ type DatabaseReference struct {
 	Kind string `json:"kind,omitempty"`
 
 	// name of the database resource, not of the database on the server.
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	// +required
-	Name string `json:"name"`
-}
-
-// SecretReference names a Secret. It is read from the resource's own namespace, or from the
-// operator's namespace when the resource is cluster-wide.
-type SecretReference struct {
-	// name of the Secret.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required

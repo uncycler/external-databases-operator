@@ -68,6 +68,8 @@ const (
 	reasonSecretConflict         = "SecretConflict"
 	reasonPermissionsApplied     = "PermissionsApplied"
 	reasonCredentialsReady       = "CredentialsReady"
+	reasonIdentityUnavailable    = "IdentityUnavailable"
+	reasonExtensionUnavailable   = "ExtensionUnavailable"
 )
 
 const (

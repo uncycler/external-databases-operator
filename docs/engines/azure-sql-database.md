@@ -8,8 +8,8 @@ Azure SQL Managed Instance is not Azure SQL Database. Use the engine `SQLServer`
 
 ## The operator's account
 
-The operator logs in with a password. Use the admin of the server, or an account with less access.
-Run this in the database `master`, as the admin:
+The operator logs in with a password, or with [its own workload identity](../cloud-identity.md#azure). For a
+password, use the admin of the server, or an account with less access. Run this in the database `master`, as the admin:
 
 ```sql
 CREATE LOGIN external_databases_operator WITH PASSWORD = 'your-password';
@@ -64,8 +64,8 @@ spec:
 ## Users with an identity of Entra ID
 
 With `EntraID`, there is no password at all. The pod logs in with its own identity, through
-[workload identity](https://azure.github.io/azure-workload-identity/). The operator never uses its own
-identity for this, and never sees a token.
+[workload identity](https://azure.github.io/azure-workload-identity/). The operator never sees a token of the
+pod, and the pod never gets the identity of the operator.
 
 You need:
 
@@ -98,7 +98,8 @@ spec:
 - The operator cannot log in as the pod. The condition `Authenticated` therefore stays `Unknown`,
   while `Ready` says that the user and its permissions exist.
 - **Azure may refuse to create these users.** Microsoft's documentation is contradictory about whether
-  an admin with a password can create them. If it cannot, `Ready` shows the error from Azure.
+  an admin with a password can create them. If it cannot, `Ready` shows the error from Azure. Let the
+  operator log in [with its own identity](../cloud-identity.md#azure) then.
 
 The Secret holds nothing secret. `username` is the client ID, and `uri` works with the Go driver. For
 .NET, use a template:
@@ -128,6 +129,9 @@ TEST_AZURE_SQL_HOST=shop.database.windows.net \
   TEST_AZURE_SQL_CLIENT_ID=... \
   go test ./internal/engine/sqlserver -run TestAzureAccount -v
 ```
+
+To log in with an identity instead of a password, set `TEST_AZURE_SQL_TOKEN` to the result of
+`az account get-access-token --resource https://database.windows.net/ --query accessToken -o tsv`.
 
 `TEST_AZURE_SQL_CLIENT_ID` is optional, and can be the client ID of any identity in your tenant. It
 shows whether Azure lets the operator create users of Entra ID.

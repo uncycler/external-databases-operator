@@ -290,6 +290,16 @@ var _ = Describe("Client certificates", func() {
 		user := createUser("app", func(s *userSpec) { s.Username, s.AllowSharedUsername = "admin-"+namespace, true })
 		Expect(reconcileUser(user)).To(Equal(reasonUsernameConflict))
 		Expect(readyMessage(user.Status.Conditions)).To(ContainSubstring("admin account of DatabaseServer " + namespace + "/pg2"))
+
+		// The same when the name came from a Secret.
+		other := createServer("pg3", func(s *serverSpec) {
+			s.Admin.Username, s.Admin.SecretRef.UsernameKey = "", "user"
+		})
+		other.Status.AdminUsername = "secret-" + namespace
+		Expect(k8sClient.Status().Update(ctx, other)).To(Succeed())
+		user = createUser("app2", func(s *userSpec) { s.Username, s.AllowSharedUsername = "secret-"+namespace, true })
+		Expect(reconcileUser(user)).To(Equal(reasonUsernameConflict))
+		Expect(readyMessage(user.Status.Conditions)).To(ContainSubstring("/pg3"))
 	})
 
 	It("creates and publishes a CA, and never replaces one that got lost", func() {

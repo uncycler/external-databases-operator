@@ -43,6 +43,9 @@ spec:
             - --engines={{ join "," .Values.engines }}
             - --metrics-bind-address={{ ternary ":8443" "0" .Values.metrics.enabled }}
             - --zap-devel=false
+            {{- with .Values.cloudIdentity.namespaces }}
+            - --cloud-identity-namespaces={{ join "," . }}
+            {{- end }}
             {{- with .Values.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

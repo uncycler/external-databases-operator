@@ -303,6 +303,9 @@ func open(ctx context.Context, cfg engine.Config) (*conn, error) {
 	if len(cfg.Endpoints) != 1 {
 		return nil, fmt.Errorf("%w: exactly one endpoint is needed, got %d", engine.ErrConnection, len(cfg.Endpoints))
 	}
+	if err := cfg.CheckToken(); err != nil {
+		return nil, err
+	}
 	endpoint := cfg.Endpoints[0]
 	params := msdsn.Config{
 		Host: endpoint.Host, Port: defaultPort, Database: cfg.MaintenanceDatabase,
@@ -330,6 +333,16 @@ func open(ctx context.Context, cfg engine.Config) (*conn, error) {
 		params.Encryption = msdsn.EncryptionDisabled
 	}
 	connector := mssql.NewConnectorConfig(params)
+	if cfg.Token != "" {
+		// The server finds the name in the token.
+		params.User, params.Password = "", ""
+		var err error
+		if connector, err = mssql.NewSecurityTokenConnector(params, func(context.Context) (string, error) {
+			return cfg.Token, nil
+		}); err != nil {
+			return nil, fmt.Errorf("%w: %w", engine.ErrConnection, err)
+		}
+	}
 	dial := &dialer{}
 	connector.Dialer = dial
 	db := sql.OpenDB(connector)

@@ -93,7 +93,7 @@ func validServerSpec() externaldatabasesv1alpha1.DatabaseServerSpec {
 		Admin: externaldatabasesv1alpha1.AdminAccess{
 			Username:   pgserver.AdminUser,
 			AuthMethod: externaldatabasesv1alpha1.AuthMethodPassword,
-			SecretRef:  externaldatabasesv1alpha1.SecretReference{Name: "admin"},
+			SecretRef:  &externaldatabasesv1alpha1.AdminSecretReference{Name: "admin"},
 		},
 		AuthMethods: []externaldatabasesv1alpha1.AuthMethod{externaldatabasesv1alpha1.AuthMethodPassword},
 	}

@@ -826,6 +826,8 @@ const clientID = "00112233-4455-6677-8899-aabbccddeeff"
 type azure struct {
 	mu         sync.Mutex
 	statements []string
+	// foreignOwner makes databases look as if another login had created them.
+	foreignOwner bool
 }
 
 var (
@@ -846,6 +848,9 @@ func (a *azure) rewrite(query string) string {
 	}
 	if strings.HasPrefix(query, "USE ") {
 		return "Azure does not know USE"
+	}
+	if a.foreignOwner {
+		query = strings.ReplaceAll(query, "sid = SUSER_SID()", "sid = 0x00")
 	}
 	if m := azureOptions.FindStringSubmatch(query); m != nil {
 		objective := ""
@@ -904,6 +909,8 @@ func testAzure(f fixture) {
 	_, err = f.EnsureDatabase(ctx, f.cfg, db)
 	f.wantError(err, engine.ErrNotAllowed, "serviceObjective")
 	db.Collate = "Latin1_General_100_CS_AS"
+	// An admin that is a group in Entra ID does not own what it creates under its own SID.
+	service.foreignOwner = true
 	db.AzureSQL = engine.AzureSQLResources{ServiceObjective: "S0", MaxSize: "1GB"}
 	f.Cleanup(func() { f.sa(masterDB, "DROP DATABASE IF EXISTS cloud") })
 	ensure := func(want ...string) {
@@ -916,6 +923,7 @@ func testAzure(f fixture) {
 		}
 	}
 	ensure("CREATE DATABASE [cloud] COLLATE Latin1_General_100_CS_AS (SERVICE_OBJECTIVE = 'S0', MAXSIZE = 1 GB)")
+	service.foreignOwner = false
 	ensure()
 	db.AzureSQL = engine.AzureSQLResources{ServiceObjective: "S1", MaxSize: "5GB"}
 	f.sa("azure", "INSERT operations VALUES ('cloud', 1), ('other', 1)")
@@ -1039,6 +1047,7 @@ func TestAzureAccount(t *testing.T) {
 	f := fixture{T: t, Engine: Engine{Azure: true}, cfg: engine.Config{
 		Endpoints: []engine.Endpoint{{Host: host}}, TLS: &tls.Config{MinVersion: tls.VersionTLS12}, MaintenanceDatabase: masterDB,
 		Username: os.Getenv("TEST_AZURE_SQL_USERNAME"), Password: os.Getenv("TEST_AZURE_SQL_PASSWORD"),
+		Token:         os.Getenv("TEST_AZURE_SQL_TOKEN"),
 		UserDatabases: []string{"edotest"},
 	}}
 	ctx := t.Context()
@@ -1062,7 +1071,7 @@ func TestAzureAccount(t *testing.T) {
 
 	user := engine.User{Name: "edotest", ResourceID: "edotest", Access: access("edotest", engine.AccessReadWrite)}
 	login := f.cfg
-	login.Username, login.Password, login.MaintenanceDatabase = user.Name, password("edotest"), "edotest"
+	login.Username, login.Password, login.Token, login.MaintenanceDatabase = user.Name, password("edotest"), "", "edotest"
 	for range 2 {
 		_, err = f.EnsureUser(ctx, f.cfg, user)
 		f.must(err)
@@ -1096,6 +1105,15 @@ func TestSilentServer(t *testing.T) {
 	}
 	if waited := time.Since(start); waited > 5*time.Second {
 		t.Errorf("gave up after %s", waited)
+	}
+}
+
+func TestTokenNeedsVerifiedTLS(t *testing.T) {
+	for _, config := range []*tls.Config{nil, {InsecureSkipVerify: true}} {
+		_, err := open(t.Context(), engine.Config{Endpoints: []engine.Endpoint{{Host: "localhost"}}, TLS: config, Token: "token"})
+		if !errors.Is(err, engine.ErrConnection) || !strings.Contains(err.Error(), "verified certificate") {
+			t.Errorf("got error %v", err)
+		}
 	}
 }
 

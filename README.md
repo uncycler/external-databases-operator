@@ -126,6 +126,7 @@ signatures, your own CA and metrics.
 - [Azure SQL Database](docs/engines/azure-sql-database.md)
 - [Redis and Valkey](docs/engines/redis.md)
 - [OpenSearch](docs/engines/opensearch.md)
+- [Logging in with a cloud identity](docs/cloud-identity.md), at AWS and Azure
 - [Design](docs/design.md)
 - [Releasing](docs/releasing.md)
 
