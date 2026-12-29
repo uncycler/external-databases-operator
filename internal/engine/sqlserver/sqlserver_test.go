@@ -602,7 +602,7 @@ func testRefusedUsers(f fixture) {
 		_, err := f.EnsureUser(ctx, f.cfg, engine.User{Name: name, ResourceID: "x", Adopt: true})
 		f.wantError(err, engine.ErrNotAllowed, reason)
 	}
-	_, err := f.EnsureUser(ctx, f.cfg, engine.User{Name: "x", ResourceID: "x", EntraClientID: clientID})
+	_, err := f.EnsureUser(ctx, f.cfg, engine.User{Name: "x", ResourceID: "x", Identity: engine.Identity{EntraClientID: clientID}})
 	f.wantError(err, engine.ErrUnsupportedServer)
 	_, err = f.EnsureUser(ctx, f.cfg, engine.User{Name: "x", ResourceID: "x", Access: access("land", engine.AccessOwner)})
 	f.wantText(err, "cannot manage users", "land")
@@ -978,7 +978,7 @@ func testAzure(f fixture) {
 		f.refused(user.Name, masterDB, "SELECT 1")
 		f.wantValue(masterDB, "SELECT COUNT(*) FROM sys.sql_logins WHERE name = 'cloud-user'", "0")
 	}
-	other := engine.User{Name: "stranger", ResourceID: "stranger", EntraClientID: clientID, Access: user.Access}
+	other := engine.User{Name: "stranger", ResourceID: "stranger", Identity: engine.Identity{EntraClientID: clientID}, Access: user.Access}
 	_, err = f.EnsureUser(ctx, f.cfg, other)
 	f.wantError(err, engine.ErrAlreadyExists, "cloud-user")
 	other.Name, other.EntraClientID = "cloud-user", strings.Replace(clientID, "0", "1", 1)

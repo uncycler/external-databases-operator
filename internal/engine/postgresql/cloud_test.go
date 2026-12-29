@@ -91,4 +91,26 @@ func TestCloudAccount(t *testing.T) {
 		must(e.SetCredentials(t.Context(), cfg, user.Name, engine.Credentials{Password: login.Password}))
 		must(e.CheckLogin(t.Context(), login))
 	}
+	// An identity is optional. Its token is too, since only that identity can get one.
+	if user.Identity = (engine.Identity{AWSIAM: os.Getenv("TEST_CLOUD_POSTGRES_AWS_IAM") != "", EntraObjectID: os.Getenv("TEST_CLOUD_POSTGRES_OBJECT_ID")}); user.Identity == (engine.Identity{}) {
+		return
+	}
+	withIdentity := login
+	withIdentity.Password, withIdentity.Token = "", os.Getenv("TEST_CLOUD_POSTGRES_USER_TOKEN")
+	for range 2 {
+		_, err = e.EnsureUser(t.Context(), cfg, user)
+		must(err)
+		must(e.SetCredentials(t.Context(), cfg, user.Name, engine.Credentials{Identity: &user.Identity}))
+		if err := e.CheckLogin(t.Context(), login); !errors.Is(err, engine.ErrAuthentication) {
+			t.Errorf("logging in with the previous password: %v", err)
+		}
+		if withIdentity.Token != "" {
+			must(e.CheckLogin(t.Context(), withIdentity))
+		}
+	}
+	user.Identity = engine.Identity{}
+	_, err = e.EnsureUser(t.Context(), cfg, user)
+	must(err)
+	must(e.SetCredentials(t.Context(), cfg, user.Name, engine.Credentials{Password: login.Password}))
+	must(e.CheckLogin(t.Context(), login))
 }

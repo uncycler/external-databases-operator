@@ -36,6 +36,12 @@ const (
 	pluginCachingSHA2 = "caching_sha2_password"
 	pluginEd25519     = "ed25519"
 	pluginNative      = "mysql_native_password"
+	pluginSHA256      = "sha256_password"
+
+	// pluginAWS is what Amazon RDS and Aurora have for tokens of AWS.
+	pluginAWS         = "AWSAuthenticationPlugin"
+	awsAuthentication = "RDS"
+	awsIdentification = `IDENTIFIED WITH ` + pluginAWS + ` AS '` + awsAuthentication + `'`
 )
 
 // checkPasswordPlugin makes sure that a MariaDB server has the plugin for passwords. An empty plugin

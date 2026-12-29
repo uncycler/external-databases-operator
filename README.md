@@ -5,8 +5,9 @@ servers it does not run, and delivers credentials that pods can mount directly.
 
 > **Status: early development.** The operator manages databases and users on
 > PostgreSQL, MySQL, MariaDB, MongoDB and SQL Server, and users on Redis, Valkey and OpenSearch,
-> with passwords or client certificates (mTLS). Amazon DocumentDB, Azure DocumentDB, Azure
-> Cosmos DB and Azure SQL Database are experimental. The API can still change between releases.
+> with passwords or client certificates (mTLS). Cloud identities at AWS and Azure, Amazon
+> DocumentDB, Azure DocumentDB, Azure Cosmos DB and Azure SQL Database are experimental. The API
+> can still change between releases.
 > Version 0.0.1 only has PostgreSQL.
 
 ## Goals

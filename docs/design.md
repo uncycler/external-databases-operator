@@ -19,7 +19,7 @@ run in Kubernetes by another operator. The operator never provisions servers.
 
 - Services whose users are managed through a provider API, such as MongoDB Atlas
   or AWS ElastiCache
-- GCP IAM authentication, and users with Microsoft Entra ID on other engines than Azure SQL Database
+- GCP IAM authentication
 - Elasticsearch
 - A webhook that injects credentials into pods
 - Out-of-process engine plugins
@@ -128,9 +128,9 @@ reports failures. It never falls back to a weaker method on its own.
 | Method | Engines in v1 |
 |---|---|
 | mTLS | All, except SQL Server, Azure SQL Database, Amazon DocumentDB, Azure DocumentDB and Cosmos DB |
-| Microsoft Entra ID | Azure SQL Database. For the operator, also PostgreSQL, MySQL and SQL Server at Azure |
+| Microsoft Entra ID | PostgreSQL, MySQL and Azure SQL Database at Azure. For the operator, also SQL Server |
 | Generated password over verified TLS | All |
-| AWS IAM | For the operator, PostgreSQL, MySQL and MariaDB on Amazon RDS. For users, planned |
+| AWS IAM | PostgreSQL, MySQL and MariaDB on Amazon RDS, and Aurora |
 
 - On MySQL and MariaDB, the certificate is a requirement attached to an account, not
   the identity itself. The account requires both the subject and the issuing CA, so
@@ -149,9 +149,16 @@ reports failures. It never falls back to a weaker method on its own.
   the one that is no longer needed.
 - The cloud services that speak the protocol of MongoDB get passwords only.
 - SQL Server has no login with a client certificate. It gets passwords only.
-- With Entra ID, the pod logs in with its own workload identity, and the resource names the client ID.
-  The operator only creates the user. It never uses its own identity, never handles a token, and cannot
-  check the login, which the status says.
+- With Entra ID and AWS IAM, the pod logs in with its own identity and gets its own token. The operator only
+  creates the user. It never handles a token of an application, and cannot check the login, which the status
+  says.
+- For Entra ID, the resource names the identity: by client ID on MySQL and Azure SQL Database, and by object
+  ID on PostgreSQL. A missing ID is an error. On PostgreSQL and MySQL, the operator must use Entra ID too,
+  because Azure only lets an Entra admin create such users.
+- For AWS IAM, the resource names nothing, since the IAM policy says which pod gets a token for which user.
+  Policies and pod identities belong to the platform team.
+- Azure Database for MySQL has no documented way to change how an account logs in. The operator drops the
+  account and creates it again, and records the client ID next to its owner.
 - The operator itself logs in with a password or a certificate from a Secret, or with its own cloud
   identity: `AWSIAM` through IRSA or EKS Pod Identity, and `EntraID` through Azure workload identity. This
   identity is only for managing databases, users and permissions. Applications never get it or its tokens.
@@ -159,8 +166,6 @@ reports failures. It never falls back to a weaker method on its own.
   every server that trusts it. A token of Entra ID works on every such server, so the operator only sends
   it to host names of Azure. A token of AWS only works for one account on one host.
 - The identity of the node is never used, so that a missing identity shows up as an error.
-- For users with AWS IAM, which are not implemented yet, the operator configures the database user. IAM policies and pod
-  identity belong to the platform team, and the application generates its token.
 
 The server's certificate and hostname are always verified, with a configurable
 CA. Turning this off requires an explicit `insecure` setting: `SkipVerify` keeps
@@ -235,7 +240,8 @@ One Secret is created beside each `DatabaseUser` and mounted as a normal volume.
 
 | Keys | Present |
 |---|---|
-| `type`, `host`, `port`, `username`, `database`, `uri`, `ca.crt` | Where they apply. With Entra ID, `username` is the client ID |
+| `type`, `host`, `port`, `username`, `database`, `uri`, `ca.crt` | Where they apply. On Azure SQL Database with Entra ID, `username` is the client ID |
+| `region` | AWS IAM |
 | `password` | Password authentication |
 | `tls.crt`, `tls.key` | mTLS |
 | `tls.pem` | mTLS on MongoDB, or with the format `CombinedPEM` |
@@ -312,7 +318,7 @@ still maintain, tested in CI.
 5. MongoDB
 6. SQL Server
 7. Cloud identities for the operator
-8. AWS IAM, and Entra ID on PostgreSQL and MySQL, for users
+8. Cloud identities for users
 
 Every engine must pass the same shared test suite against real servers in
 containers.

@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
+	"github.com/uncycler/external-databases-operator/internal/engine"
 )
 
 const (
@@ -121,8 +122,10 @@ type credentials struct {
 	ca       []byte
 	username string
 	password string // empty when the user logs in another way
-	// clientID is set when the user logs in with an identity of Entra ID.
-	clientID string
+	// identity is set when the user logs in with a cloud identity.
+	identity *engine.Identity
+	// region is where the server is, for users that log in with an identity of AWS.
+	region   string
 	cert     []byte
 	key      []byte
 	database string // empty when the user has no database
@@ -157,10 +160,14 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 	case c.password != "":
 		values[secretKeyPassword] = c.password
 		userInfo = url.UserPassword(c.username, c.password)
-	case c.clientID != "":
+	case c.identity != nil && settings.scheme == sqlServerScheme:
 		// Clients log in as the identity. The name in the database is only for its admins.
-		values["username"] = c.clientID
-		userInfo = url.User(c.clientID)
+		values["username"] = c.identity.EntraClientID
+		userInfo = url.User(c.identity.EntraClientID)
+	case c.identity != nil:
+		if c.region != "" {
+			values["region"] = c.region
+		}
 	default:
 		values[corev1.TLSCertKey], values[corev1.TLSPrivateKeyKey] = string(c.cert), string(c.key)
 	}
@@ -236,7 +243,7 @@ func (c credentials) sqlServerAddress(uri *url.URL, sslMode string) {
 	if c.database != "" {
 		query.Set("database", c.database)
 	}
-	if c.clientID != "" {
+	if c.identity != nil {
 		query.Set("fedauth", "ActiveDirectoryWorkloadIdentity")
 	}
 	uri.RawQuery = query.Encode()

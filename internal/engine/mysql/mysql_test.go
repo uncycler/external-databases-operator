@@ -62,11 +62,13 @@ func TestServers(t *testing.T) {
 		{"Passwords", testPasswords},
 		{"Certificates", testCertificates},
 		{"DropUsers", testDropUsers},
+		{"AWSIAM", testAWSIAM},
+		{"EntraID", testEntraID},
 	}
 	for _, image := range images() {
 		t.Run(image, func(t *testing.T) {
 			t.Parallel()
-			server, err := mysqlserver.Start(t.Context(), image)
+			server, err := mysqlserver.StartCloud(t.Context(), image)
 			if err != nil {
 				t.Fatal(err)
 			}

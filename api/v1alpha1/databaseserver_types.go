@@ -215,11 +215,12 @@ type MongoDBServer struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.mongodb) || !has(self.mongodb.srv) || !self.mongodb.srv || (size(self.endpoints) == 1 && !has(self.endpoints[0].port))",message="srv needs exactly one endpoint without a port"
 // +kubebuilder:validation:XValidation:rule="!(self.engine in ['AmazonDocumentDB', 'AzureDocumentDB', 'CosmosDB', 'SQLServer', 'AzureSQLDatabase']) || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="this engine does not support MTLS"
 // +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure != 'DisableTLS' || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="MTLS cannot be used when TLS is disabled"
-// +kubebuilder:validation:XValidation:rule="self.engine == 'AzureSQLDatabase' || !self.authMethods.exists(m, m == 'EntraID')",message="users can only use EntraID on AzureSQLDatabase"
-// +kubebuilder:validation:XValidation:rule="!self.authMethods.exists(m, m == 'AWSIAM')",message="only the admin can use AWSIAM"
+// +kubebuilder:validation:XValidation:rule="self.engine in ['PostgreSQL', 'MySQL', 'AzureSQLDatabase'] || !self.authMethods.exists(m, m == 'EntraID')",message="users can only use EntraID on PostgreSQL, MySQL and AzureSQLDatabase"
+// +kubebuilder:validation:XValidation:rule="self.engine == 'AzureSQLDatabase' || self.admin.authMethod == 'EntraID' || !self.authMethods.exists(m, m == 'EntraID')",message="users can only use EntraID on this engine when the admin does too"
+// +kubebuilder:validation:XValidation:rule="self.engine in ['PostgreSQL', 'MySQL', 'MariaDB'] || !self.authMethods.exists(m, m == 'AWSIAM')",message="users can only use AWSIAM on PostgreSQL, MySQL and MariaDB"
 // +kubebuilder:validation:XValidation:rule="self.admin.authMethod != 'AWSIAM' || self.engine in ['PostgreSQL', 'MySQL', 'MariaDB']",message="the admin can only use AWSIAM on PostgreSQL, MySQL and MariaDB"
 // +kubebuilder:validation:XValidation:rule="self.admin.authMethod != 'EntraID' || self.engine in ['PostgreSQL', 'MySQL', 'SQLServer', 'AzureSQLDatabase']",message="the admin can only use EntraID on PostgreSQL, MySQL, SQLServer and AzureSQLDatabase"
-// +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || !(self.admin.authMethod in ['EntraID', 'AWSIAM'] || self.authMethods.exists(m, m == 'EntraID'))",message="EntraID and AWSIAM need TLS with a verified certificate"
+// +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || !(self.admin.authMethod in ['EntraID', 'AWSIAM'] || self.authMethods.exists(m, m in ['EntraID', 'AWSIAM']))",message="EntraID and AWSIAM need TLS with a verified certificate"
 type DatabaseServerSpec struct {
 	// engine run by the server. AmazonDocumentDB, AzureDocumentDB, CosmosDB and AzureSQLDatabase are
 	// experimental.

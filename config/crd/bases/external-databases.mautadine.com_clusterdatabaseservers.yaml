@@ -413,11 +413,16 @@ spec:
               rule: '!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure
                 != ''DisableTLS'' || (self.admin.authMethod != ''MTLS'' && !self.authMethods.exists(m,
                 m == ''MTLS''))'
-            - message: users can only use EntraID on AzureSQLDatabase
-              rule: self.engine == 'AzureSQLDatabase' || !self.authMethods.exists(m,
-                m == 'EntraID')
-            - message: only the admin can use AWSIAM
-              rule: '!self.authMethods.exists(m, m == ''AWSIAM'')'
+            - message: users can only use EntraID on PostgreSQL, MySQL and AzureSQLDatabase
+              rule: self.engine in ['PostgreSQL', 'MySQL', 'AzureSQLDatabase'] ||
+                !self.authMethods.exists(m, m == 'EntraID')
+            - message: users can only use EntraID on this engine when the admin does
+                too
+              rule: self.engine == 'AzureSQLDatabase' || self.admin.authMethod ==
+                'EntraID' || !self.authMethods.exists(m, m == 'EntraID')
+            - message: users can only use AWSIAM on PostgreSQL, MySQL and MariaDB
+              rule: self.engine in ['PostgreSQL', 'MySQL', 'MariaDB'] || !self.authMethods.exists(m,
+                m == 'AWSIAM')
             - message: the admin can only use AWSIAM on PostgreSQL, MySQL and MariaDB
               rule: self.admin.authMethod != 'AWSIAM' || self.engine in ['PostgreSQL',
                 'MySQL', 'MariaDB']
@@ -427,7 +432,8 @@ spec:
                 'MySQL', 'SQLServer', 'AzureSQLDatabase']
             - message: EntraID and AWSIAM need TLS with a verified certificate
               rule: '!has(self.tls) || !has(self.tls.insecure) || !(self.admin.authMethod
-                in [''EntraID'', ''AWSIAM''] || self.authMethods.exists(m, m == ''EntraID''))'
+                in [''EntraID'', ''AWSIAM''] || self.authMethods.exists(m, m in [''EntraID'',
+                ''AWSIAM'']))'
           status:
             description: status defines the observed state of ClusterDatabaseServer
             properties:

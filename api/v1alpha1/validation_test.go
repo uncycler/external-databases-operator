@@ -211,9 +211,21 @@ var _ = Describe("DatabaseServer", func() {
 		}, ""),
 		Entry("Entra ID on SQL Server", func(s *DatabaseServerSpec) {
 			s.Engine, s.AuthMethods = EngineSQLServer, []AuthMethod{AuthMethodEntraID}
-		}, "users can only use EntraID on AzureSQLDatabase"),
-		Entry("Entra ID on PostgreSQL", func(s *DatabaseServerSpec) { s.AuthMethods = []AuthMethod{AuthMethodEntraID} },
-			"users can only use EntraID on AzureSQLDatabase"),
+			s.Admin = AdminAccess{Username: "operator", AuthMethod: AuthMethodEntraID}
+		}, "users can only use EntraID on PostgreSQL, MySQL and AzureSQLDatabase"),
+		Entry("Entra ID on PostgreSQL", func(s *DatabaseServerSpec) {
+			s.AuthMethods = []AuthMethod{AuthMethodEntraID, AuthMethodPassword}
+			s.Admin = AdminAccess{Username: "operator", AuthMethod: AuthMethodEntraID}
+		}, ""),
+		Entry("Entra ID on MySQL", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods = EngineMySQL, []AuthMethod{AuthMethodEntraID}
+			s.Admin = AdminAccess{Username: "operator", AuthMethod: AuthMethodEntraID}
+		}, ""),
+		Entry("Entra ID on MariaDB", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods = EngineMariaDB, []AuthMethod{AuthMethodEntraID}
+		}, "users can only use EntraID on PostgreSQL, MySQL and AzureSQLDatabase"),
+		Entry("Entra ID for users only", func(s *DatabaseServerSpec) { s.AuthMethods = []AuthMethod{AuthMethodEntraID} },
+			"when the admin does too"),
 		Entry("Entra ID on Azure SQL Database", func(s *DatabaseServerSpec) {
 			s.Engine, s.AuthMethods = EngineAzureSQLDatabase, []AuthMethod{AuthMethodEntraID, AuthMethodPassword}
 		}, ""),
@@ -238,8 +250,15 @@ var _ = Describe("DatabaseServer", func() {
 		Entry("AWS IAM for the admin of MongoDB", func(s *DatabaseServerSpec) {
 			s.Engine, s.Admin = EngineMongoDB, AdminAccess{Username: "operator", AuthMethod: AuthMethodAWSIAM}
 		}, "the admin can only use AWSIAM on"),
-		Entry("AWS IAM for users", func(s *DatabaseServerSpec) { s.AuthMethods = []AuthMethod{AuthMethodAWSIAM} },
-			"only the admin can use AWSIAM"),
+		Entry("AWS IAM for users", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods = EngineMariaDB, []AuthMethod{AuthMethodAWSIAM, AuthMethodPassword}
+		}, ""),
+		Entry("AWS IAM for users of Redis", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods = EngineRedis, []AuthMethod{AuthMethodAWSIAM}
+		}, "users can only use AWSIAM on PostgreSQL, MySQL and MariaDB"),
+		Entry("AWS IAM for users without verification", func(s *DatabaseServerSpec) {
+			s.AuthMethods, s.TLS = []AuthMethod{AuthMethodAWSIAM}, &ServerTLS{Insecure: InsecureSkipVerify}
+		}, "EntraID and AWSIAM need TLS"),
 		Entry("AWS IAM without verification", func(s *DatabaseServerSpec) {
 			s.AuthMethods, s.TLS = []AuthMethod{AuthMethodPassword}, &ServerTLS{Insecure: InsecureSkipVerify}
 			s.Admin = AdminAccess{Username: "operator", AuthMethod: AuthMethodAWSIAM}
@@ -597,7 +616,12 @@ var _ = Describe("DatabaseUser", func() {
 		Entry("identity", func(u *DatabaseUserSpec) {
 			u.AuthMethod, u.EntraID = AuthMethodEntraID, &EntraIdentity{ClientID: "00112233-4455-6677-8899-AAbbccddeeff"}
 		}, ""),
-		Entry("no identity", func(u *DatabaseUserSpec) { u.AuthMethod = AuthMethodEntraID }, "needs entraID.clientID"),
+		Entry("no identity", func(u *DatabaseUserSpec) { u.AuthMethod = AuthMethodEntraID }, "needs entraID"),
+		Entry("identity by its object ID", func(u *DatabaseUserSpec) {
+			u.AuthMethod, u.EntraID = AuthMethodEntraID, &EntraIdentity{ObjectID: "00112233-4455-6677-8899-AAbbccddeeff"}
+		}, ""),
+		Entry("identity without an ID", func(u *DatabaseUserSpec) { u.EntraID = &EntraIdentity{} }, "set clientID or objectID"),
+		Entry("malformed object ID", func(u *DatabaseUserSpec) { u.EntraID = &EntraIdentity{ObjectID: "a',admin"} }, "should match"),
 		Entry("malformed client ID", func(u *DatabaseUserSpec) { u.EntraID = &EntraIdentity{ClientID: "0x00"} }, "should match"),
 		Entry("settings of MySQL and MongoDB", func(u *DatabaseUserSpec) {
 			u.MySQL, u.MongoDB = &MySQLUser{}, &MongoDBUser{}

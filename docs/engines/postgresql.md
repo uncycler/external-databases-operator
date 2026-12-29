@@ -305,6 +305,11 @@ spec:
 The operator removes them from the Secret when you remove them here, and leaves
 those added by others alone.
 
+### Users with a cloud identity
+
+On Amazon RDS, Aurora and Azure, users can log in with the identity of their pod instead of a password. See
+[its guide](../cloud-identity.md#users).
+
 ### Changing the password
 
 ```sh

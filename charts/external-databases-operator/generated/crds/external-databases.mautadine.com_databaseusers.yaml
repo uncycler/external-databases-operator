@@ -110,14 +110,22 @@ spec:
                   EntraID.
                 properties:
                   clientID:
-                    description: clientID of the managed identity or app registration
-                      that the pod gets through workload identity.
+                    description: clientID of the identity, also called application
+                      ID. Needed on Azure SQL Database and MySQL.
                     maxLength: 36
                     pattern: ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$
                     type: string
-                required:
-                - clientID
+                  objectID:
+                    description: |-
+                      objectID of the identity, also called principal ID. Needed on PostgreSQL. For an app registration, it
+                      is the object ID of its service principal, which Azure lists under enterprise applications.
+                    maxLength: 36
+                    pattern: ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$
+                    type: string
                 type: object
+                x-kubernetes-validations:
+                - message: set clientID or objectID
+                  rule: has(self.clientID) || has(self.objectID)
               grants:
                 description: grants of permission presets. The first one sets the
                   database in the credentials Secret.
@@ -836,7 +844,7 @@ spec:
             - message: only one engine block is allowed
               rule: '[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch),
                 has(self.mongodb), has(self.sqlserver)].filter(b, b).size() <= 1'
-            - message: EntraID needs entraID.clientID
+            - message: EntraID needs entraID
               rule: '!has(self.authMethod) || self.authMethod != ''EntraID'' || has(self.entraID)'
           status:
             description: status defines the observed state of DatabaseUser

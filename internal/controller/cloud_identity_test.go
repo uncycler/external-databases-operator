@@ -18,7 +18,12 @@ package controller
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"net"
+	"strconv"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -32,6 +37,8 @@ import (
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 	"github.com/uncycler/external-databases-operator/internal/cloud"
+	"github.com/uncycler/external-databases-operator/internal/engine"
+	"github.com/uncycler/external-databases-operator/internal/engine/postgresql"
 	"github.com/uncycler/external-databases-operator/test/pgserver"
 )
 
@@ -52,7 +59,29 @@ func (s *tokenStub) Entra(_ context.Context, request cloud.EntraRequest) (string
 	return pgserver.Password, s.err
 }
 
-var _ = Describe("The operator's cloud identity", func() {
+// identityStub stands for a server at Azure, and records what it is asked.
+type identityStub struct {
+	engine.Engine
+	users       []engine.User
+	credentials []engine.Credentials
+	err         error
+}
+
+func (s *identityStub) EnsureUser(_ context.Context, _ engine.Config, user engine.User) (engine.UserState, error) {
+	s.users = append(s.users, user)
+	return engine.UserState{}, nil
+}
+
+func (s *identityStub) SetCredentials(_ context.Context, _ engine.Config, _ string, credentials engine.Credentials) error {
+	s.credentials = append(s.credentials, credentials)
+	return s.err
+}
+
+func (s *identityStub) DropUsers(context.Context, engine.Config, string, string) ([]string, error) {
+	return nil, nil
+}
+
+var _ = Describe("Cloud identities", func() {
 	const clientID = "00112233-4455-6677-8899-aabbccddeeff"
 	var (
 		namespace string
@@ -151,6 +180,114 @@ var _ = Describe("The operator's cloud identity", func() {
 			Expect(string(value)).NotTo(ContainSubstring(pgserver.Password), key)
 		}
 	})
+
+	credentialsOf := func(user *externaldatabasesv1alpha1.DatabaseUser) map[string]string {
+		GinkgoHelper()
+		secret := &corev1.Secret{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: user.Status.SecretName}, secret)).To(Succeed())
+		result := map[string]string{}
+		for key, value := range secret.Data {
+			result[key] = string(value)
+		}
+		return result
+	}
+
+	It("moves a user between a password and an identity of AWS", func() {
+		access.IdentityNamespaces = []string{namespace}
+		const password, iam = externaldatabasesv1alpha1.AuthMethodPassword, externaldatabasesv1alpha1.AuthMethodAWSIAM
+		createServer(func(s *externaldatabasesv1alpha1.DatabaseServerSpec) {
+			withAWS(s)
+			s.AuthMethods = []externaldatabasesv1alpha1.AuthMethod{password, iam}
+		})
+		user := createUser(func(*externaldatabasesv1alpha1.DatabaseUserSpec) {})
+		login := func(password string) error {
+			roots := x509.NewCertPool()
+			roots.AppendCertsFromPEM(pg.CA.PEM)
+			return postgresql.Engine{}.CheckLogin(ctx, engine.Config{
+				Endpoints: []engine.Endpoint{{Host: pg.Host, Port: pg.Port}}, TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+				Username: user.Status.Username, Password: password, MaintenanceDatabase: "postgres",
+			})
+		}
+		Expect(checkUser(user)).To(Equal(reasonAvailable), "%+v", user.Status.Conditions)
+		old := credentialsOf(user)["password"]
+		Expect(login(old)).To(Succeed())
+
+		user.Spec.AuthMethod = iam
+		Expect(k8sClient.Update(ctx, user)).To(Succeed())
+		Expect(checkUser(user)).To(Equal(reasonAvailable), "%+v", user.Status.Conditions)
+		Expect(login(old)).NotTo(Succeed())
+		Expect(user.Status.AuthMethod).To(Equal(iam))
+		Expect(user.Status.PasswordChangedAt).To(BeNil())
+		Expect(conditionStatus(user.Status.Conditions, externaldatabasesv1alpha1.ConditionAuthenticated)).To(Equal(metav1.ConditionUnknown))
+		name := user.Status.Username
+		data := credentialsOf(user)
+		Expect(data).To(HaveKey("ca.crt"))
+		delete(data, "ca.crt")
+		address := net.JoinHostPort(pg.Host, strconv.Itoa(int(pg.Port)))
+		Expect(data).To(Equal(map[string]string{
+			"type": "postgresql", "host": pg.Host, "port": strconv.Itoa(int(pg.Port)), "username": name, "region": "eu-west-3",
+			"uri": "postgresql://" + name + "@" + address + "/postgres?sslmode=verify-full",
+		}))
+
+		user.Spec.AuthMethod = password
+		Expect(k8sClient.Update(ctx, user)).To(Succeed())
+		Expect(checkUser(user)).To(Equal(reasonAvailable), "%+v", user.Status.Conditions)
+		data = credentialsOf(user)
+		Expect(data).NotTo(HaveKey("region"))
+		Expect(data["password"]).NotTo(Equal(old))
+		Expect(login(data["password"])).To(Succeed())
+	})
+
+	It("refuses an identity of AWS on a server that is not on Amazon RDS", func() {
+		createServer(func(s *externaldatabasesv1alpha1.DatabaseServerSpec) {
+			s.AuthMethods = []externaldatabasesv1alpha1.AuthMethod{externaldatabasesv1alpha1.AuthMethodAWSIAM}
+		})
+		user := createUser(func(*externaldatabasesv1alpha1.DatabaseUserSpec) {})
+		Expect(checkUser(user)).To(Equal(reasonInvalidConfiguration), "%+v", user.Status.Conditions)
+		Expect(user.Status.Username).To(BeEmpty())
+	})
+
+	It("finds the region of a server on Amazon RDS", func() {
+		spec := validServerSpec()
+		spec.Endpoints[0].Host = "shop.abc123.eu-west-3.rds.amazonaws.com"
+		Expect(awsRegion(&spec)).To(Equal("eu-west-3"))
+	})
+
+	DescribeTable("names the identity of Entra ID that a user is for",
+		func(kind externaldatabasesv1alpha1.Engine, right, wrong externaldatabasesv1alpha1.EntraIdentity, want engine.Identity) {
+			stub := &identityStub{}
+			access.Engines = map[externaldatabasesv1alpha1.Engine]engine.Engine{kind: stub}
+			access.IdentityNamespaces = []string{namespace}
+			createServer(func(s *externaldatabasesv1alpha1.DatabaseServerSpec) {
+				s.Engine = kind
+				s.Admin = externaldatabasesv1alpha1.AdminAccess{Username: "operators", AuthMethod: externaldatabasesv1alpha1.AuthMethodEntraID}
+				s.AuthMethods = []externaldatabasesv1alpha1.AuthMethod{externaldatabasesv1alpha1.AuthMethodEntraID}
+			})
+			user := createUser(func(s *externaldatabasesv1alpha1.DatabaseUserSpec) { s.EntraID = &wrong })
+			Expect(checkUser(user)).To(Equal(reasonInvalidConfiguration), "%+v", user.Status.Conditions)
+			Expect(stub.users).To(BeEmpty())
+
+			user.Spec.EntraID = &right
+			Expect(k8sClient.Update(ctx, user)).To(Succeed())
+			Expect(checkUser(user)).To(Equal(reasonAvailable), "%+v", user.Status.Conditions)
+			Expect(stub.users[0].Identity).To(Equal(want))
+			Expect(stub.credentials).To(Equal([]engine.Credentials{{Identity: &want}}))
+			data := credentialsOf(user)
+			Expect(data["username"]).To(Equal(user.Status.Username))
+			Expect(data["uri"]).To(ContainSubstring("//" + user.Status.Username + "@"))
+			Expect(data).NotTo(Or(HaveKey("password"), HaveKey("region"), HaveKey("tls.crt"), HaveKey("tls.key")))
+
+			stub.err = errors.New("refused")
+			Expect(checkUser(user)).To(Equal(reasonOperationFailed), "%+v", user.Status.Conditions)
+			Expect(conditionStatus(user.Status.Conditions, externaldatabasesv1alpha1.ConditionAuthenticated)).To(Equal(metav1.ConditionFalse))
+		},
+		Entry("PostgreSQL", externaldatabasesv1alpha1.EnginePostgreSQL,
+			externaldatabasesv1alpha1.EntraIdentity{ObjectID: strings.ToUpper(clientID)}, externaldatabasesv1alpha1.EntraIdentity{ClientID: clientID},
+			engine.Identity{EntraObjectID: clientID}),
+		Entry("MySQL", externaldatabasesv1alpha1.EngineMySQL,
+			externaldatabasesv1alpha1.EntraIdentity{ClientID: strings.ToUpper(clientID)}, externaldatabasesv1alpha1.EntraIdentity{ObjectID: clientID},
+			engine.Identity{EntraClientID: clientID}),
+	)
 
 	It("asks for the right kind of token for SQL Server", func() {
 		access.IdentityNamespaces = []string{namespace}

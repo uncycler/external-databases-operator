@@ -37,6 +37,13 @@ import (
 
 const (
 	codeInsufficientPrivilege = "42501"
+	codeInvalidParameter      = "22023"
+
+	// rdsIAMRole makes its members log in with tokens of AWS, on Amazon RDS and Aurora.
+	rdsIAMRole = "rds_iam"
+	// entraLabels is the provider of the security labels that tie roles to identities of Entra ID, on Azure
+	// Database for PostgreSQL.
+	entraLabels = "pgaadauth"
 
 	scramIterations = 4096
 	scramSaltLength = 16
@@ -67,6 +74,8 @@ type userRole struct {
 	superuser bool
 	isAdmin   bool
 	comment   string
+	// entraLabel ties the role to an identity of Entra ID.
+	entraLabel string
 	// corrections are the attributes that differ from those of an ordinary user.
 	corrections []string
 }
@@ -76,6 +85,8 @@ func readUserRole(ctx context.Context, q querier, name string) (userRole, error)
 	err := q.QueryRow(ctx, `
 		SELECT oid, rolsuper, rolname = current_user,
 			coalesce(pg_catalog.shobj_description(oid, 'pg_authid'), ''),
+			coalesce((SELECT label FROM pg_catalog.pg_shseclabel l WHERE l.objoid = r.oid
+				AND l.classoid = 'pg_catalog.pg_authid'::regclass AND l.provider = '`+entraLabels+`'), ''),
 			pg_catalog.array_remove(ARRAY[
 				CASE WHEN NOT rolcanlogin THEN 'LOGIN' END,
 				CASE WHEN NOT rolinherit THEN 'INHERIT' END,
@@ -85,8 +96,8 @@ func readUserRole(ctx context.Context, q querier, name string) (userRole, error)
 				CASE WHEN rolbypassrls THEN 'NOBYPASSRLS' END,
 				CASE WHEN rolvaliduntil < 'infinity' THEN 'VALID UNTIL ''infinity''' END
 			], NULL)
-		FROM pg_catalog.pg_roles WHERE rolname = $1`, name,
-	).Scan(&role.oid, &role.superuser, &role.isAdmin, &role.comment, &role.corrections)
+		FROM pg_catalog.pg_roles r WHERE rolname = $1`, name,
+	).Scan(&role.oid, &role.superuser, &role.isAdmin, &role.comment, &role.entraLabel, &role.corrections)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return userRole{}, nil
 	}
@@ -143,7 +154,10 @@ func (Engine) EnsureUser(ctx context.Context, cfg engine.Config, user engine.Use
 	}
 
 	if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		return ensureRole(ctx, tx, user.Name, role, want)
+		if err := ensureRole(ctx, tx, user.Name, role, want); err != nil {
+			return err
+		}
+		return ensureEntraLabel(ctx, tx, user, role.entraLabel)
 	}); err != nil {
 		return engine.UserState{}, err
 	}
@@ -176,6 +190,32 @@ func (Engine) EnsureUser(ctx context.Context, cfg engine.Config, user engine.Use
 		state.MissingObjects = append(state.MissingObjects, missing...)
 	}
 	return state, nil
+}
+
+// ensureEntraLabel ties the role to an identity of Entra ID, or to none. Azure then only accepts tokens of
+// that identity.
+func ensureEntraLabel(ctx context.Context, q querier, user engine.User, current string) error {
+	var want string
+	if user.EntraObjectID != "" {
+		// Azure calls every identity of an application a service.
+		want = "aadauth,oid=" + user.EntraObjectID + ",type=service"
+	}
+	if want == current {
+		return nil
+	}
+	format, args := `SECURITY LABEL FOR %I ON ROLE %I IS %L`, []string{entraLabels, user.Name, want}
+	if want == "" {
+		format, args = `SECURITY LABEL FOR %I ON ROLE %I IS NULL`, args[:2]
+	}
+	err := execf(ctx, q, format, args...)
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	switch {
+	case err == nil:
+		return nil
+	case ok && pgErr.Code == codeInvalidParameter && strings.Contains(pgErr.Message, "is not loaded"):
+		return fmt.Errorf("%w: Microsoft Entra authentication is not turned on: %w", engine.ErrUnsupportedServer, err)
+	}
+	return fmt.Errorf("setting the identity of the user, which only a Microsoft Entra admin can do: %w", err)
 }
 
 func ensureRole(ctx context.Context, q querier, name string, role userRole, want userMarker) error {
@@ -216,6 +256,17 @@ func syncMemberships(ctx context.Context, tx pgx.Tx, user engine.User, oid uint3
 	}
 	for _, role := range user.PostgreSQLMemberOf {
 		want[role] = true
+	}
+	if user.AWSIAM {
+		var exists bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = $1)`, rdsIAMRole).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return fmt.Errorf("%w: it has no role %s, which servers on Amazon RDS have", engine.ErrUnsupportedServer, rdsIAMRole)
+		}
+		want[rdsIAMRole] = true
 	}
 
 	version, err := serverVersion(ctx, tx)
@@ -260,6 +311,11 @@ func syncMemberships(ctx context.Context, tx pgx.Tx, user engine.User, oid uint3
 	}
 	for _, role := range sortedKeys(want) {
 		if err := execf(ctx, tx, `GRANT %I TO %I`+options, role, user.Name); err != nil {
+			pgErr, ok := errors.AsType[*pgconn.PgError](err)
+			if role == rdsIAMRole && ok && pgErr.Code == codeInsufficientPrivilege {
+				return fmt.Errorf("letting the user log in with IAM: the account of the operator needs %s WITH ADMIN OPTION: %w",
+					rdsIAMRole, err)
+			}
 			return fmt.Errorf("adding the user to role %q: %w", role, err)
 		}
 	}
@@ -322,12 +378,13 @@ func databasesWithRole(ctx context.Context, q interface {
 }
 
 // SetCredentials implements engine.Engine. The server only sees a hash, because it may log statements.
-// Certificates are matched in pg_hba.conf, so for them there is only a password to remove.
+// Certificates are matched in pg_hba.conf, and EnsureUser sets identities, so for them there is only a
+// password to remove.
 func (Engine) SetCredentials(
 	ctx context.Context, cfg engine.Config, username string, credentials engine.Credentials,
 ) error {
 	sql, args := `ALTER ROLE %I PASSWORD NULL`, []string{username}
-	if credentials.Certificate == nil {
+	if credentials.Certificate == nil && credentials.Identity == nil {
 		if credentials.Password == "" {
 			return errors.New("the password is empty")
 		}

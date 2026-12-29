@@ -85,7 +85,8 @@ const (
 	// AuthMethodEntraID authenticates with an identity of Microsoft Entra ID. For users, it is that of the
 	// pod, and the operator holds no credentials for it. For the admin, it is that of the operator.
 	AuthMethodEntraID AuthMethod = "EntraID"
-	// AuthMethodAWSIAM authenticates with an identity of AWS. For now, only the admin can use it.
+	// AuthMethodAWSIAM authenticates with an identity of AWS. For users, it is that of the pod, and the
+	// operator holds no credentials for it. For the admin, it is that of the operator.
 	AuthMethodAWSIAM AuthMethod = "AWSIAM"
 )
 

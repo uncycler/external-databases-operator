@@ -46,6 +46,7 @@ const (
 	codeNoSuchTable          = 1146
 	codeSpecificAccessDenied = 1227
 	codeCannotUser           = 1396
+	codePluginNotLoaded      = 1524
 	codeAccessDeniedNoPasswd = 1698
 	codeAccountLockedMySQL   = 3118
 	codeAccountLockedMariaDB = 4151

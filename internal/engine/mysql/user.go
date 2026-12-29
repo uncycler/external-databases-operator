@@ -22,6 +22,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/uncycler/external-databases-operator/internal/ca"
@@ -33,6 +34,10 @@ type userInfo struct {
 	// administrator is set for accounts that could change others.
 	administrator bool
 	hasPassword   bool
+	// awsIAM is set when the account takes tokens of AWS. hasPassword is then set too.
+	awsIAM bool
+	// external is set when the server asks someone else about the login, as for Entra ID.
+	external bool
 	// requirement is what a client must present: nothing when it is empty, ANY for TLS, or SPECIFIED for
 	// a certificate from issuer for subject.
 	requirement     string
@@ -50,11 +55,12 @@ func (c *conn) readUser(ctx context.Context, name string) (userInfo, error) {
 		state = `COALESCE((SELECT JSON_VALUE(Priv, '$.account_locked') FROM mysql.global_priv g
 			WHERE g.User = u.User AND g.Host = u.Host), 0) = 1, FALSE FROM mysql.user u`
 	}
+	var plugin, authentication string
 	err := c.QueryRowContext(ctx, `
-		SELECT super_priv = 'Y' OR create_user_priv = 'Y', COALESCE(authentication_string, '') <> '',
+		SELECT super_priv = 'Y' OR create_user_priv = 'Y', plugin, COALESCE(authentication_string, ''),
 			CAST(ssl_type AS CHAR), CAST(x509_issuer AS CHAR), CAST(x509_subject AS CHAR), `+state+`
 		WHERE user = ? AND host = ?`, name, anyHost,
-	).Scan(&info.administrator, &info.hasPassword, &info.requirement, &info.issuer, &info.subject,
+	).Scan(&info.administrator, &plugin, &authentication, &info.requirement, &info.issuer, &info.subject,
 		&info.locked, &info.hasOldPassword)
 	if errors.Is(err, sql.ErrNoRows) {
 		return userInfo{}, nil
@@ -62,6 +68,9 @@ func (c *conn) readUser(ctx context.Context, name string) (userInfo, error) {
 	if err != nil {
 		return userInfo{}, fmt.Errorf("reading user: %w", err)
 	}
+	info.hasPassword = authentication != ""
+	info.awsIAM = strings.EqualFold(plugin, pluginAWS) && authentication == awsAuthentication
+	info.external = !slices.Contains([]string{pluginCachingSHA2, pluginEd25519, pluginNative, pluginSHA256, pluginAWS}, plugin)
 	return info, nil
 }
 
@@ -105,6 +114,9 @@ func (e Engine) EnsureUser(ctx context.Context, cfg engine.Config, user engine.U
 	if err != nil {
 		return engine.UserState{}, err
 	}
+	if info, err = c.syncEntraUser(ctx, user, info); err != nil {
+		return engine.UserState{}, err
+	}
 	who := account{user.Name, anyHost}
 	if !info.exists {
 		// It is locked until it gets credentials. The password makes sure that unlocking it by hand is
@@ -112,6 +124,9 @@ func (e Engine) EnsureUser(ctx context.Context, cfg engine.Config, user engine.U
 		identification, err := c.identification(pluginNative, rand.Text())
 		if err != nil {
 			return engine.UserState{}, err
+		}
+		if user.AWSIAM {
+			identification = awsIdentification
 		}
 		_, err = c.ExecContext(ctx, `CREATE USER `+who.String()+` `+identification+requireTLS(cfg)+` ACCOUNT LOCK`)
 		if hasCode(err, codeCannotUser) {
@@ -121,9 +136,9 @@ func (e Engine) EnsureUser(ctx context.Context, cfg engine.Config, user engine.U
 				c.release(ctx, kindUser, user.Name, user.ResourceID))
 		}
 		if err != nil {
-			return engine.UserState{}, fmt.Errorf("creating user: %w", err)
+			return engine.UserState{}, fmt.Errorf("creating user: %w", identityError(err))
 		}
-	} else if info.requirement == "" && info.hasPassword && cfg.TLS != nil {
+	} else if user.EntraClientID == "" && info.requirement == "" && info.hasPassword && cfg.TLS != nil {
 		if _, err := c.ExecContext(ctx, `ALTER USER `+who.String()+requireTLS(cfg)); err != nil {
 			return engine.UserState{}, fmt.Errorf("requiring TLS: %w", err)
 		}
@@ -134,6 +149,60 @@ func (e Engine) EnsureUser(ctx context.Context, cfg engine.Config, user engine.U
 		return engine.UserState{}, err
 	}
 	return engine.UserState{Adopted: record.origin == originAdopted, MissingObjects: missing}, nil
+}
+
+// syncEntraUser makes an account belong to an identity of Entra ID, or to none. Azure only documents how to
+// create such an account, so any other one with this name is dropped first. It returns the account as it
+// is then.
+func (c *conn) syncEntraUser(ctx context.Context, user engine.User, info userInfo) (userInfo, error) {
+	current, err := c.readRecord(ctx, kindIdentity, user.Name)
+	if err != nil {
+		return info, err
+	}
+	switch {
+	case user.EntraClientID == "" && current == nil:
+		return info, nil
+	case info.exists && info.external && current != nil && current.resourceID == user.EntraClientID:
+		return info, nil
+	}
+	if info.exists && (user.EntraClientID != "" || info.external) {
+		if _, err := c.dropUser(ctx, user.Name); err != nil {
+			return info, fmt.Errorf("replacing the user, to change how it logs in: %w", err)
+		}
+		info = userInfo{}
+	}
+	if err := c.forgetIdentity(ctx, user.Name); err != nil || user.EntraClientID == "" {
+		return info, err
+	}
+	// First, so that an account with an unknown identity is never taken for the right one.
+	if _, err := c.ExecContext(ctx, `INSERT INTO `+ledgerTable+` (kind, name, resource_id, origin) VALUES (?, ?, ?, ?)`,
+		kindIdentity, user.Name, user.EntraClientID, originCreated); err != nil {
+		return info, fmt.Errorf("recording the identity of user %q: %w", user.Name, err)
+	}
+	for _, statement := range []string{
+		// The server would otherwise look the identity up, for which it needs permissions in the tenant.
+		`SET aad_auth_validate_oids_in_tenant = OFF`,
+		`CREATE AADUSER ` + literal(user.Name) + ` IDENTIFIED BY ` + literal(user.EntraClientID),
+	} {
+		if _, err := c.ExecContext(ctx, statement); err != nil {
+			return info, fmt.Errorf("creating a user for the identity, which only a Microsoft Entra admin can do: %w", err)
+		}
+	}
+	return c.readUser(ctx, user.Name)
+}
+
+func (c *conn) forgetIdentity(ctx context.Context, name string) error {
+	if _, err := c.ExecContext(ctx, `DELETE FROM `+ledgerTable+` WHERE kind = ? AND name = ?`, kindIdentity, name); err != nil {
+		return fmt.Errorf("forgetting the identity of user %q: %w", name, err)
+	}
+	return nil
+}
+
+func identityError(err error) error {
+	if hasCode(err, codePluginNotLoaded) {
+		return fmt.Errorf("%w: IAM authentication is not turned on: %w", engine.ErrUnsupportedServer, err)
+	}
+	return err
 }
 
 func requireTLS(cfg engine.Config) string {
@@ -160,6 +229,9 @@ func (e Engine) SetCredentials(
 	if !info.exists {
 		return fmt.Errorf("user %q does not exist", username)
 	}
+	if credentials.Identity != nil {
+		return c.setIdentity(ctx, cfg, username, info, *credentials.Identity)
+	}
 
 	var requirement string
 	password := credentials.Password
@@ -175,7 +247,7 @@ func (e Engine) SetCredentials(
 			return err
 		}
 		if info.requirement == "SPECIFIED" && info.subject == subject && info.issuer == issuer &&
-			!info.hasPassword && !info.hasOldPassword && !info.locked {
+			!info.hasPassword && !info.external && !info.hasOldPassword && !info.locked {
 			return nil
 		}
 		requirement = ` REQUIRE SUBJECT ` + literal(subject) + ` AND ISSUER ` + literal(issuer)
@@ -194,7 +266,7 @@ func (e Engine) SetCredentials(
 	if err != nil {
 		return err
 	}
-	keep := credentials.KeepOldPassword && !c.mariaDB && info.hasPassword && password != ""
+	keep := credentials.KeepOldPassword && !c.mariaDB && info.hasPassword && !info.awsIAM && password != ""
 	if keep {
 		identification += ` RETAIN CURRENT PASSWORD`
 	} else if info.hasOldPassword {
@@ -206,6 +278,33 @@ func (e Engine) SetCredentials(
 	if _, err := c.ExecContext(ctx,
 		`ALTER USER `+who+` `+identification+requirement+` PASSWORD EXPIRE NEVER ACCOUNT UNLOCK`); err != nil {
 		return fmt.Errorf("setting credentials: %w", err)
+	}
+	return nil
+}
+
+// setIdentity lets an account in with its cloud identity only. For Entra ID, EnsureUser did that already.
+func (c *conn) setIdentity(
+	ctx context.Context, cfg engine.Config, username string, info userInfo, identity engine.Identity,
+) error {
+	who := account{username, anyHost}.String()
+	var change string
+	if identity.AWSIAM {
+		if !info.awsIAM {
+			// This also ends an old password that still works.
+			change = ` ` + awsIdentification
+		}
+		if !info.awsIAM || info.requirement != "ANY" {
+			change += requireTLS(cfg)
+		}
+	}
+	if info.locked {
+		change += ` ACCOUNT UNLOCK`
+	}
+	if change == "" {
+		return nil
+	}
+	if _, err := c.ExecContext(ctx, `ALTER USER `+who+change); err != nil {
+		return fmt.Errorf("setting the identity: %w", identityError(err))
 	}
 	return nil
 }
@@ -260,6 +359,9 @@ func (e Engine) DropUsers(ctx context.Context, cfg engine.Config, resourceID, ex
 		existed, err := c.dropUser(ctx, name)
 		if err != nil {
 			return dropped, fmt.Errorf("user %q was not dropped: %w", name, err)
+		}
+		if err := c.forgetIdentity(ctx, name); err != nil {
+			return dropped, err
 		}
 		if err := c.release(ctx, kindUser, name, resourceID); err != nil {
 			return dropped, err

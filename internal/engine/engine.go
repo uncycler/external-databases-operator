@@ -265,6 +265,17 @@ type Credentials struct {
 	KeepOldPassword bool
 	// Certificate is set for users that log in with a certificate, and never with a password.
 	Certificate *x509.Certificate
+	// Identity is set for users that log in with a cloud identity, and never with a password.
+	Identity *Identity
+}
+
+// Identity is the cloud identity that a user logs in with. The operator has no credentials for it. At most
+// one field is set.
+type Identity struct {
+	// AWSIAM is set for a token of AWS. IAM policies then decide who gets one for this user.
+	AWSIAM bool
+	// EntraClientID and EntraObjectID name an identity of Microsoft Entra ID. Each engine needs one of them.
+	EntraClientID, EntraObjectID string
 }
 
 // User is the desired state of a user, without its credentials.
@@ -277,9 +288,8 @@ type User struct {
 
 	// ClientCertificate is set when the user logs in with a certificate.
 	ClientCertificate bool
-	// EntraClientID is set when the user logs in with an identity of Microsoft Entra ID, and is the client
-	// ID of that identity.
-	EntraClientID string
+	// Identity is empty when the user logs in another way.
+	Identity
 
 	// Access has one entry per database, including those that only appear in native grants.
 	Access []DatabaseAccess

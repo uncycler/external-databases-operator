@@ -33,6 +33,9 @@ const (
 
 	kindDatabase = "database"
 	kindUser     = "user"
+	// kindIdentity records which identity of Entra ID a user was created for, in place of a resource. Azure
+	// does not document where that can be read.
+	kindIdentity = "identity"
 
 	originCreated = "created"
 	originAdopted = "adopted"

@@ -25,6 +25,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"database/sql"
+	"embed"
 	"errors"
 	"fmt"
 	"io"
@@ -52,6 +53,8 @@ const (
 	LimitedUser = "limited"
 	RootUser    = "root"
 	Password    = "test-password"
+	// Token lets in every account that takes tokens, on servers from StartCloud.
+	Token = "cloud-token"
 )
 
 const adminPrivileges = `SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX, REFERENCES, CREATE VIEW,
@@ -92,8 +95,36 @@ type Server struct {
 	container testcontainers.Container
 }
 
+//go:embed cloud
+var cloudFiles embed.FS
+
 // Start runs an image, such as mysql:8.4 or mariadb:11.4.
 func Start(ctx context.Context, image string) (*Server, error) {
+	return start(ctx, image, testcontainers.ContainerRequest{Image: image})
+}
+
+// StartCloud runs an image with stand-ins for the plugins that Amazon RDS and Azure have for tokens.
+func StartCloud(ctx context.Context, image string) (*Server, error) {
+	files, err := pgserver.BuildContext(cloudFiles, "cloud")
+	if err != nil {
+		return nil, err
+	}
+	flavor, plugins, command := "mysql", "/usr/lib64/mysql/plugin", []string{"--plugin-load-add=cloudauth.so"}
+	if strings.HasPrefix(image, "mariadb") {
+		flavor, plugins = "mariadb", "/usr/lib/mysql/plugin"
+		command = append(command, "--plugin-maturity=unknown")
+	}
+	return start(ctx, image, testcontainers.ContainerRequest{
+		FromDockerfile: testcontainers.FromDockerfile{
+			ContextArchive: files, BuildArgs: map[string]*string{"BASE": &image, "FLAVOR": &flavor, "PLUGINS": &plugins},
+			// Kept, because deleting an image can break another build that uses the same layers.
+			Repo: "external-databases-operator-test-" + flavor, Tag: image[strings.LastIndex(image, ":")+1:], KeepImage: true,
+		},
+		Cmd: command,
+	})
+}
+
+func start(ctx context.Context, image string, request testcontainers.ContainerRequest) (*Server, error) {
 	ca, err := pgserver.NewCA()
 	if err != nil {
 		return nil, err
@@ -117,22 +148,19 @@ func Start(ctx context.Context, image string) (*Server, error) {
 	if s.MariaDB {
 		command = append(command, "--plugin-load-add=auth_ed25519")
 	}
+	request.ExposedPorts = []string{"3306/tcp"}
+	request.Env = map[string]string{"MYSQL_ROOT_PASSWORD": Password, "MARIADB_ROOT_PASSWORD": Password}
+	request.Cmd = append(command, request.Cmd...)
+	request.Files = []testcontainers.ContainerFile{
+		file("/setup/ca.crt", slices.Concat(ca.PEM, nextCA.PEM)),
+		file("/setup/server.crt", cert),
+		file("/setup/server.key", key),
+		file("/docker-entrypoint-initdb.d/init.sql", []byte(InitSQL(s.MariaDB))),
+	}
+	// The temporary server that runs init.sql does not listen on the network.
+	request.WaitingFor = wait.ForListeningPort("3306/tcp").WithStartupTimeout(2 * time.Minute)
 	s.container, err = testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        image,
-			ExposedPorts: []string{"3306/tcp"},
-			Env:          map[string]string{"MYSQL_ROOT_PASSWORD": Password, "MARIADB_ROOT_PASSWORD": Password},
-			Cmd:          command,
-			Files: []testcontainers.ContainerFile{
-				file("/setup/ca.crt", slices.Concat(ca.PEM, nextCA.PEM)),
-				file("/setup/server.crt", cert),
-				file("/setup/server.key", key),
-				file("/docker-entrypoint-initdb.d/init.sql", []byte(InitSQL(s.MariaDB))),
-			},
-			// The temporary server that runs init.sql does not listen on the network.
-			WaitingFor: wait.ForListeningPort("3306/tcp").WithStartupTimeout(2 * time.Minute),
-		},
-		Started: true,
+		ContainerRequest: request, Started: true,
 	})
 	if err != nil {
 		_ = s.Stop()

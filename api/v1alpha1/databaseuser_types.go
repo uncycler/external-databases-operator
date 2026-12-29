@@ -218,13 +218,21 @@ type SQLServerUser struct {
 	Grants []SQLServerGrant `json:"grants,omitempty"`
 }
 
-// EntraIdentity is an identity of Microsoft Entra ID.
+// EntraIdentity is the managed identity or app registration that the pod gets through workload identity.
+// +kubebuilder:validation:XValidation:rule="has(self.clientID) || has(self.objectID)",message="set clientID or objectID"
 type EntraIdentity struct {
-	// clientID of the managed identity or app registration that the pod gets through workload identity.
+	// clientID of the identity, also called application ID. Needed on Azure SQL Database and MySQL.
 	// +kubebuilder:validation:MaxLength=36
 	// +kubebuilder:validation:Pattern=`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`
-	// +required
-	ClientID string `json:"clientID"`
+	// +optional
+	ClientID string `json:"clientID,omitempty"`
+
+	// objectID of the identity, also called principal ID. Needed on PostgreSQL. For an app registration, it
+	// is the object ID of its service principal, which Azure lists under enterprise applications.
+	// +kubebuilder:validation:MaxLength=36
+	// +kubebuilder:validation:Pattern=`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`
+	// +optional
+	ObjectID string `json:"objectID,omitempty"`
 }
 
 // UserCertificate configures client certificates for MTLS.
@@ -455,7 +463,7 @@ type MongoDBUser struct {
 
 // DatabaseUserSpec defines a user, its permissions and its credentials.
 // +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch), has(self.mongodb), has(self.sqlserver)].filter(b, b).size() <= 1",message="only one engine block is allowed"
-// +kubebuilder:validation:XValidation:rule="!has(self.authMethod) || self.authMethod != 'EntraID' || has(self.entraID)",message="EntraID needs entraID.clientID"
+// +kubebuilder:validation:XValidation:rule="!has(self.authMethod) || self.authMethod != 'EntraID' || has(self.entraID)",message="EntraID needs entraID"
 type DatabaseUserSpec struct {
 	// serverRef is the server that holds the user.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="serverRef is immutable"

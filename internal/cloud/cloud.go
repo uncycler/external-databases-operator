@@ -92,7 +92,7 @@ type Tokens struct {
 func (t *Tokens) RDS(ctx context.Context, request RDSRequest) (string, error) {
 	region := request.Region
 	if region == "" {
-		if region = rdsRegion(request.Host); region == "" {
+		if region = RDSRegion(request.Host); region == "" {
 			return "", fmt.Errorf("%s is not the name of an endpoint of Amazon RDS, so awsIAM.region must be set", request.Host)
 		}
 	}
@@ -116,8 +116,8 @@ var rdsHosts = []*regexp.Regexp{
 	regexp.MustCompile(`\.rds\.([a-z0-9-]+)\.amazonaws\.com\.cn$`),
 }
 
-// rdsRegion returns nothing for a host that is not at Amazon RDS.
-func rdsRegion(host string) string {
+// RDSRegion returns nothing for a host that is not at Amazon RDS.
+func RDSRegion(host string) string {
 	for _, pattern := range rdsHosts {
 		if m := pattern.FindStringSubmatch(strings.ToLower(host)); m != nil {
 			return m[1]

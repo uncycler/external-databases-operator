@@ -190,7 +190,7 @@ func TestRDSRegion(t *testing.T) {
 		"db.abc.eu-west-3.rds.amazonaws.com.example.com":    "",
 		"localhost": "",
 	} {
-		if got := rdsRegion(host); got != want {
+		if got := RDSRegion(host); got != want {
 			t.Errorf("%s: got %q, want %q", host, got, want)
 		}
 	}

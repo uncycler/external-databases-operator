@@ -19,6 +19,7 @@ limitations under the License.
 package pgserver
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -27,8 +28,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"embed"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"math/big"
 	"slices"
 	"time"
@@ -60,14 +65,18 @@ CREATE ROLE limited LOGIN PASSWORD 'test-password';
 CREATE ROLE plaintext LOGIN CREATEROLE CREATEDB PASSWORD 'test-password';
 CREATE ROLE cert_users NOLOGIN;
 GRANT cert_users TO operator WITH ADMIN OPTION;
+CREATE ROLE rds_iam NOLOGIN;
+GRANT rds_iam TO operator WITH ADMIN OPTION;
 `
 
-// HBA is the access configuration. Members of CertGroup must use a certificate.
+// HBA is the access configuration. Members of CertGroup must use a certificate. Those of rds_iam cannot use a
+// password, as on Amazon RDS, where they need a token.
 const HBA = `
 local     all all                         trust
 hostssl   all operator      all           scram-sha-256
 hostssl   all +cert_users   all           cert
 hostssl   all cert_operator all           cert
+hostssl   all +rds_iam      all           reject
 hostnossl all plaintext     all           scram-sha-256
 hostssl   all plaintext     all           reject
 hostssl   all all           all           scram-sha-256
@@ -79,7 +88,7 @@ const Entrypoint = `
 install -d -o postgres -m 700 /tls
 install -o postgres -m 600 /setup/* /tls/
 exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tls/server.crt \
-  -c ssl_key_file=/tls/server.key -c ssl_ca_file=/tls/ca.crt -c hba_file=/tls/pg_hba.conf
+  -c ssl_key_file=/tls/server.key -c ssl_ca_file=/tls/ca.crt -c hba_file=/tls/pg_hba.conf "$@"
 `
 
 // Server is a running PostgreSQL server.
@@ -93,8 +102,46 @@ type Server struct {
 	container testcontainers.Container
 }
 
+//go:embed entra
+var entraFiles embed.FS
+
+// BuildContext packs a folder for a build of an image.
+func BuildContext(files fs.FS, folder string) (io.ReadSeeker, error) {
+	files, err := fs.Sub(files, folder)
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	archive := tar.NewWriter(&out)
+	if err := errors.Join(archive.AddFS(files), archive.Close()); err != nil {
+		return nil, err
+	}
+	return bytes.NewReader(out.Bytes()), nil
+}
+
 // Start runs the given major version of PostgreSQL.
 func Start(ctx context.Context, version string) (*Server, error) {
+	return start(ctx, testcontainers.ContainerRequest{Image: "postgres:" + version + "-alpine"})
+}
+
+// StartEntra runs PostgreSQL with a stand-in for what Azure has for Microsoft Entra ID.
+func StartEntra(ctx context.Context, version string) (*Server, error) {
+	files, err := BuildContext(entraFiles, "entra")
+	if err != nil {
+		return nil, err
+	}
+	base := "postgres:" + version + "-alpine"
+	return start(ctx, testcontainers.ContainerRequest{
+		FromDockerfile: testcontainers.FromDockerfile{
+			ContextArchive: files, BuildArgs: map[string]*string{"BASE": &base},
+			// Kept, because deleting an image can break another build that uses the same layers.
+			Repo: "external-databases-operator-test-postgres", Tag: version, KeepImage: true,
+		},
+		Cmd: []string{"sh", "-c", "shared_preload_libraries=pgaadauth"},
+	})
+}
+
+func start(ctx context.Context, request testcontainers.ContainerRequest) (*Server, error) {
 	ca, err := NewCA()
 	if err != nil {
 		return nil, err
@@ -112,31 +159,28 @@ func Start(ctx context.Context, version string) (*Server, error) {
 			Reader: bytes.NewReader(content), ContainerFilePath: path, FileMode: 0o644,
 		}
 	}
+	request.ExposedPorts = []string{"5432/tcp"}
+	request.Env = map[string]string{"POSTGRES_PASSWORD": Password}
+	request.Entrypoint = []string{"sh", "-ec", Entrypoint}
+	request.Files = []testcontainers.ContainerFile{
+		file("/setup/ca.crt", slices.Concat(ca.PEM, nextCA.PEM)),
+		file("/setup/server.crt", cert),
+		file("/setup/server.key", key),
+		file("/setup/pg_hba.conf", []byte(HBA)),
+		file("/docker-entrypoint-initdb.d/init.sql", []byte(initSQL)),
+	}
+	// The first occurrence is the temporary server that runs init.sql.
+	request.WaitingFor = wait.ForAll(
+		wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
+		wait.ForListeningPort("5432/tcp"),
+	).WithDeadline(time.Minute)
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "postgres:" + version + "-alpine",
-			ExposedPorts: []string{"5432/tcp"},
-			Env:          map[string]string{"POSTGRES_PASSWORD": Password},
-			Entrypoint:   []string{"sh", "-ec", Entrypoint},
-			Files: []testcontainers.ContainerFile{
-				file("/setup/ca.crt", slices.Concat(ca.PEM, nextCA.PEM)),
-				file("/setup/server.crt", cert),
-				file("/setup/server.key", key),
-				file("/setup/pg_hba.conf", []byte(HBA)),
-				file("/docker-entrypoint-initdb.d/init.sql", []byte(initSQL)),
-			},
-			// The first occurrence is the temporary server that runs init.sql.
-			WaitingFor: wait.ForAll(
-				wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
-				wait.ForListeningPort("5432/tcp"),
-			).WithDeadline(time.Minute),
-		},
-		Started: true,
+		ContainerRequest: request, Started: true,
 	})
 	s := &Server{CA: ca, NextCA: nextCA, container: container}
 	if err != nil {
 		_ = s.Stop()
-		return nil, fmt.Errorf("starting PostgreSQL %s: %w", version, err)
+		return nil, fmt.Errorf("starting PostgreSQL: %w", err)
 	}
 	if s.Host, err = container.Host(ctx); err != nil {
 		return nil, err

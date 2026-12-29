@@ -36,6 +36,7 @@ import (
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 	"github.com/uncycler/external-databases-operator/internal/ca"
+	"github.com/uncycler/external-databases-operator/internal/cloud"
 	"github.com/uncycler/external-databases-operator/internal/engine"
 	"github.com/uncycler/external-databases-operator/internal/naming"
 )
@@ -153,15 +154,13 @@ func (r *userManager) ensure(
 	}
 	var authority *ca.Authority
 	switch method {
-	case externaldatabasesv1alpha1.AuthMethodEntraID:
-		desired.EntraClientID = strings.ToLower(user.Spec.EntraID.ClientID)
-		creds.clientID = desired.EntraClientID
-	case externaldatabasesv1alpha1.AuthMethodMTLS:
-		cas, err := r.ClientCA.load(ctx)
-		if err != nil {
+	case externaldatabasesv1alpha1.AuthMethodEntraID, externaldatabasesv1alpha1.AuthMethodAWSIAM:
+		if desired.Identity, creds.region, err = identity(user, server.spec, method); err != nil {
 			return renewAt, err
 		}
-		if authority, err = cas.forServer(server.spec); err != nil {
+		creds.identity = &desired.Identity
+	case externaldatabasesv1alpha1.AuthMethodMTLS:
+		if authority, err = r.authority(ctx, server.spec); err != nil {
 			return renewAt, err
 		}
 	default:
@@ -222,8 +221,8 @@ func (r *userManager) ensure(
 		login.TLS.Certificates = nil // those of the admin
 	}
 	switch {
-	case creds.clientID != "":
-		err = r.ensureIdentity(ctx, user, secret, creds, secretSpec)
+	case creds.identity != nil:
+		err = r.ensureIdentity(engineCtx, user, secret, creds, secretSpec, eng, admin)
 	case authority != nil:
 		renewAt, err = r.ensureCertificate(engineCtx, user, secret, creds, secretSpec, authority, eng, admin, login)
 	default:
@@ -232,7 +231,7 @@ func (r *userManager) ensure(
 	if err != nil {
 		return renewAt, err
 	}
-	if creds.clientID == "" {
+	if creds.identity == nil {
 		setUserCondition(user, externaldatabasesv1alpha1.ConditionAuthenticated, reasonAuthenticated,
 			"The user can log in", true)
 	}
@@ -259,6 +258,17 @@ func (r *userManager) ensure(
 	return renewAt, nil
 }
 
+// authority returns the CA that signs the certificates of users on the server.
+func (r *userManager) authority(
+	ctx context.Context, server *externaldatabasesv1alpha1.DatabaseServerSpec,
+) (*ca.Authority, error) {
+	cas, err := r.ClientCA.load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return cas.forServer(server)
+}
+
 // checkSettings refuses settings that do not fit the server, and returns how the user logs in.
 func (r *userManager) checkSettings(
 	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, server *server,
@@ -266,9 +276,6 @@ func (r *userManager) checkSettings(
 	method, err := authMethod(user, server.spec)
 	if err != nil {
 		return "", err
-	}
-	if method == externaldatabasesv1alpha1.AuthMethodEntraID && user.Spec.EntraID == nil {
-		return "", problemf(reasonInvalidConfiguration, "entraID.clientID must name the identity of the pod")
 	}
 	if err := checkEngineBlocks(server.spec.Engine, postgreSQLBlock(user.Spec.PostgreSQL != nil),
 		mySQLBlock(user.Spec.MySQL != nil), redisBlock(user.Spec.Redis != nil),
@@ -290,6 +297,47 @@ func (r *userManager) checkSettings(
 	return method, nil
 }
 
+// identity returns the cloud identity that the user logs in with, and the region of a server at AWS.
+func identity(
+	user *externaldatabasesv1alpha1.DatabaseUser, server *externaldatabasesv1alpha1.DatabaseServerSpec,
+	method externaldatabasesv1alpha1.AuthMethod,
+) (result engine.Identity, region string, err error) {
+	if method == externaldatabasesv1alpha1.AuthMethodAWSIAM {
+		region, err = awsRegion(server)
+		return engine.Identity{AWSIAM: true}, region, err
+	}
+	var ids externaldatabasesv1alpha1.EntraIdentity
+	if user.Spec.EntraID != nil {
+		ids = *user.Spec.EntraID
+	}
+	field := "clientID"
+	if server.Engine == externaldatabasesv1alpha1.EnginePostgreSQL {
+		field = "objectID"
+		result.EntraObjectID = strings.ToLower(ids.ObjectID)
+	} else {
+		result.EntraClientID = strings.ToLower(ids.ClientID)
+	}
+	if result == (engine.Identity{}) {
+		return result, "", problemf(reasonInvalidConfiguration, "entraID.%s must name the identity of the pod, on %s",
+			field, server.Engine)
+	}
+	return result, "", nil
+}
+
+// awsRegion returns the region that a pod needs to know to get a token for the server.
+func awsRegion(server *externaldatabasesv1alpha1.DatabaseServerSpec) (string, error) {
+	if aws := server.Admin.AWSIAM; aws != nil && aws.Region != "" {
+		return aws.Region, nil
+	}
+	host := server.Endpoints[0].Host
+	region := cloud.RDSRegion(host)
+	if region == "" {
+		return "", problemf(reasonInvalidConfiguration,
+			"%s is not the name of an endpoint of Amazon RDS, which AWSIAM needs", host)
+	}
+	return region, nil
+}
+
 // recordDatabases adds databases to those that may hold the user, before it gets access to them. An
 // interrupted operator then still knows where to take the access away.
 func (r *userManager) recordDatabases(
@@ -305,12 +353,18 @@ func (r *userManager) recordDatabases(
 	return r.Status().Patch(ctx, user, client.MergeFrom(original))
 }
 
-// ensureIdentity writes the Secret of a user that is an identity of the pod. It holds nothing secret, and
-// the operator cannot log in as someone else to check that it works.
+// ensureIdentity lets the user in with the identity of the pod only, and writes its Secret. That holds
+// nothing secret, and the operator cannot log in as someone else to check that it works.
 func (r *userManager) ensureIdentity(
 	ctx context.Context, user *externaldatabasesv1alpha1.DatabaseUser, secret *corev1.Secret, creds credentials,
-	secretSpec externaldatabasesv1alpha1.CredentialsSecret,
+	secretSpec externaldatabasesv1alpha1.CredentialsSecret, eng engine.Engine, admin engine.Config,
 ) error {
+	// On Azure SQL Database, the user never had anything else.
+	if creds.server.Engine != externaldatabasesv1alpha1.EngineAzureSQLDatabase {
+		if err := eng.SetCredentials(ctx, admin, creds.username, engine.Credentials{Identity: creds.identity}); err != nil {
+			return userProblem(user, externaldatabasesv1alpha1.ConditionAuthenticated, engineProblem(err))
+		}
+	}
 	data, err := creds.data(secretSpec.Templates)
 	if err != nil {
 		return err

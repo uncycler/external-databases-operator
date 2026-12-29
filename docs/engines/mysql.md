@@ -256,6 +256,11 @@ For MariaDB's clients, replace `ssl-mode = VERIFY_IDENTITY` with
 
 For Java, add `PKCS12` to `spec.secret.formats`.
 
+### Users with a cloud identity
+
+On Amazon RDS, Aurora and Azure, users can log in with the identity of their pod instead of a password. See
+[its guide](../cloud-identity.md#users).
+
 ### Changing the password
 
 ```sh
