@@ -26,6 +26,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -98,25 +99,36 @@ func Start(ctx context.Context, version string) (*Server, error) {
 		return testcontainers.ContainerFile{Reader: bytes.NewReader(content), ContainerFilePath: path, FileMode: 0o644}
 	}
 	s := &Server{CA: ca}
-	s.container, err = testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+	request := testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        "mcr.microsoft.com/mssql/server:" + version + "-latest",
 			ExposedPorts: []string{"1433/tcp"},
 			Env: map[string]string{
 				"ACCEPT_EULA": "Y", "MSSQL_PID": "Developer", "MSSQL_SA_PASSWORD": Password, "MSSQL_MEMORY_LIMIT_MB": "1536",
 			},
-			Files: []testcontainers.ContainerFile{
-				file("/var/opt/mssql/mssql.conf", []byte(config)),
-				file("/setup/server.crt", cert),
-				file("/setup/server.key", key),
-			},
 			WaitingFor: wait.ForLog("Recovery is complete").WithStartupTimeout(3 * time.Minute),
 		},
 		Started: true,
-	})
-	if err != nil {
+	}
+	// SQL Server 2025 sometimes crashes while it starts, and Docker sometimes loses an image that it just
+	// pulled. Neither has to do with what is tested.
+	for attempt := 1; ; attempt++ {
+		// The files can only be read once.
+		request.Files = []testcontainers.ContainerFile{
+			file("/var/opt/mssql/mssql.conf", []byte(config)),
+			file("/setup/server.crt", cert),
+			file("/setup/server.key", key),
+		}
+		s.container, err = testcontainers.GenericContainer(ctx, request)
+		if err == nil {
+			break
+		}
 		_ = s.Stop()
-		return nil, fmt.Errorf("starting SQL Server %s: %w", version, err)
+		err = fmt.Errorf("starting SQL Server %s, attempt %d: %w", version, attempt, err)
+		if attempt == 3 || ctx.Err() != nil {
+			return nil, err
+		}
+		log.Print(err)
 	}
 	if s.Host, err = s.container.Host(ctx); err != nil {
 		return nil, errors.Join(err, s.Stop())
