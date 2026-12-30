@@ -194,6 +194,120 @@ spec:
                 - Retain
                 - Delete
                 type: string
+              elasticsearch:
+                description: elasticsearch holds Elasticsearch permissions.
+                properties:
+                  clusterPrivileges:
+                    description: clusterPrivileges are native privileges on the whole
+                      cluster.
+                    items:
+                      description: |-
+                        ElasticsearchClusterPrivilege is a privilege on the cluster. Those that manage users, keys and other secrets
+                        are not available.
+                      enum:
+                      - cancel_task
+                      - create_snapshot
+                      - manage
+                      - manage_autoscaling
+                      - manage_behavioral_analytics
+                      - manage_ccr
+                      - manage_connector
+                      - manage_data_frame_transforms
+                      - manage_data_stream_global_retention
+                      - manage_enrich
+                      - manage_ilm
+                      - manage_index_templates
+                      - manage_inference
+                      - manage_ingest_pipelines
+                      - manage_logstash_pipelines
+                      - manage_ml
+                      - manage_pipeline
+                      - manage_reindex
+                      - manage_rollup
+                      - manage_search_application
+                      - manage_search_query_rules
+                      - manage_search_synonyms
+                      - manage_slm
+                      - manage_transform
+                      - manage_watcher
+                      - monitor
+                      - monitor_connector
+                      - monitor_data_frame_transforms
+                      - monitor_data_stream_global_retention
+                      - monitor_enrich
+                      - monitor_esql
+                      - monitor_inference
+                      - monitor_ml
+                      - monitor_reindex
+                      - monitor_rollup
+                      - monitor_snapshot
+                      - monitor_stats
+                      - monitor_text_structure
+                      - monitor_transform
+                      - monitor_watcher
+                      - post_behavioral_analytics_event
+                      - read_ccr
+                      - read_ilm
+                      - read_pipeline
+                      - read_slm
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: set
+                  indices:
+                    description: indices the user has access to.
+                    items:
+                      description: ElasticsearchIndexGrant gives access to some indices,
+                        data streams or aliases.
+                      properties:
+                        access:
+                          description: |-
+                            access is the permission preset. ReadOnly reads documents, ReadWrite also changes them, and Owner can
+                            also create, configure and delete the indices.
+                          enum:
+                          - ReadOnly
+                          - ReadWrite
+                          - Owner
+                          type: string
+                        patterns:
+                          description: patterns of the names. Everything except the
+                            indices of the system matches *.
+                          items:
+                            description: ElasticsearchPattern is a pattern of index
+                              names, such as shop-*.
+                            maxLength: 255
+                            minLength: 1
+                            pattern: ^[a-z0-9_.*?][a-z0-9_.*?+-]*$
+                            type: string
+                          maxItems: 64
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        privileges:
+                          description: privileges are native privileges, added to
+                            the preset.
+                          items:
+                            description: |-
+                              ElasticsearchIndexPrivilege is a privilege on indices, such as read, or an action, such as
+                              indices:data/read/search.
+                            maxLength: 255
+                            minLength: 1
+                            pattern: ^([a-z][a-z_]*|indices:[a-z][A-Za-z0-9_:/*\[\]-]*)$
+                            type: string
+                          maxItems: 64
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - patterns
+                      type: object
+                      x-kubernetes-validations:
+                      - message: set access, privileges or both
+                        rule: has(self.access) || has(self.privileges)
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               entraID:
                 description: entraID names the identity of the pod. Only used with
                   EntraID.
@@ -932,7 +1046,7 @@ spec:
             x-kubernetes-validations:
             - message: only one engine block is allowed
               rule: '[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch),
-                has(self.mongodb), has(self.sqlserver), has(self.clickhouse)].filter(b,
+                has(self.mongodb), has(self.sqlserver), has(self.clickhouse), has(self.elasticsearch)].filter(b,
                 b).size() <= 1'
             - message: EntraID needs entraID
               rule: '!has(self.authMethod) || self.authMethod != ''EntraID'' || has(self.entraID)'

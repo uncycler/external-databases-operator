@@ -601,6 +601,29 @@ var _ = Describe("DatabaseUser", func() {
 		Entry("every OpenSearch cluster permission", func(u *DatabaseUserSpec) {
 			u.OpenSearch = &OpenSearchUser{ClusterPermissions: []OpenSearchAction{"*"}}
 		}, "should match"),
+		Entry("Elasticsearch permissions", func(u *DatabaseUserSpec) {
+			u.Elasticsearch = &ElasticsearchUser{
+				Indices: []ElasticsearchIndexGrant{
+					{Patterns: []ElasticsearchPattern{"shop-*"}, Access: AccessReadWrite},
+					{Patterns: []ElasticsearchPattern{"*"}, Privileges: []ElasticsearchIndexPrivilege{"indices:data/read/search*", "create_doc"}},
+				},
+				ClusterPrivileges: []ElasticsearchClusterPrivilege{"monitor", "manage_ilm"},
+			}
+		}, ""),
+		Entry("Elasticsearch grant of nothing", func(u *DatabaseUserSpec) {
+			u.Elasticsearch = &ElasticsearchUser{Indices: []ElasticsearchIndexGrant{{Patterns: []ElasticsearchPattern{"a"}}}}
+		}, "set access, privileges or both"),
+		Entry("cluster action as a privilege on Elasticsearch indices", func(u *DatabaseUserSpec) {
+			u.Elasticsearch = &ElasticsearchUser{Indices: []ElasticsearchIndexGrant{{
+				Patterns: []ElasticsearchPattern{"a"}, Privileges: []ElasticsearchIndexPrivilege{"cluster:admin/xpack/security/*"},
+			}}}
+		}, "should match"),
+		Entry("Elasticsearch user administration", func(u *DatabaseUserSpec) {
+			u.Elasticsearch = &ElasticsearchUser{ClusterPrivileges: []ElasticsearchClusterPrivilege{"manage_security"}}
+		}, "Unsupported value"),
+		Entry("Elasticsearch API keys", func(u *DatabaseUserSpec) {
+			u.Elasticsearch = &ElasticsearchUser{ClusterPrivileges: []ElasticsearchClusterPrivilege{"manage_own_api_key"}}
+		}, "Unsupported value"),
 		Entry("MongoDB permissions", func(u *DatabaseUserSpec) {
 			u.MongoDB = &MongoDBUser{
 				Roles:      []MongoDBRole{{Role: "read", Database: "catalog"}},

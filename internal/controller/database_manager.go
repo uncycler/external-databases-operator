@@ -282,6 +282,10 @@ func openSearchBlock(present bool) engineBlock {
 	return engineBlock{"opensearch", present, []externaldatabasesv1alpha1.Engine{externaldatabasesv1alpha1.EngineOpenSearch}}
 }
 
+func elasticsearchBlock(present bool) engineBlock {
+	return engineBlock{"elasticsearch", present, []externaldatabasesv1alpha1.Engine{externaldatabasesv1alpha1.EngineElasticsearch}}
+}
+
 func mongoDBBlock(present bool) engineBlock {
 	return engineBlock{"mongodb", present, []externaldatabasesv1alpha1.Engine{
 		externaldatabasesv1alpha1.EngineMongoDB, externaldatabasesv1alpha1.EngineAmazonDocumentDB,

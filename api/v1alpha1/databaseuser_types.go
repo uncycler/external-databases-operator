@@ -440,6 +440,62 @@ type OpenSearchUser struct {
 	ClusterPermissions []OpenSearchAction `json:"clusterPermissions,omitempty"`
 }
 
+// ElasticsearchPattern is a pattern of index names, such as shop-*.
+// +kubebuilder:validation:MinLength=1
+// +kubebuilder:validation:MaxLength=255
+// +kubebuilder:validation:Pattern=`^[a-z0-9_.*?][a-z0-9_.*?+-]*$`
+type ElasticsearchPattern string
+
+// ElasticsearchIndexPrivilege is a privilege on indices, such as read, or an action, such as
+// indices:data/read/search.
+// +kubebuilder:validation:MinLength=1
+// +kubebuilder:validation:MaxLength=255
+// +kubebuilder:validation:Pattern=`^([a-z][a-z_]*|indices:[a-z][A-Za-z0-9_:/*\[\]-]*)$`
+type ElasticsearchIndexPrivilege string
+
+// ElasticsearchClusterPrivilege is a privilege on the cluster. Those that manage users, keys and other secrets
+// are not available.
+// +kubebuilder:validation:Enum=cancel_task;create_snapshot;manage;manage_autoscaling;manage_behavioral_analytics;manage_ccr;manage_connector;manage_data_frame_transforms;manage_data_stream_global_retention;manage_enrich;manage_ilm;manage_index_templates;manage_inference;manage_ingest_pipelines;manage_logstash_pipelines;manage_ml;manage_pipeline;manage_reindex;manage_rollup;manage_search_application;manage_search_query_rules;manage_search_synonyms;manage_slm;manage_transform;manage_watcher;monitor;monitor_connector;monitor_data_frame_transforms;monitor_data_stream_global_retention;monitor_enrich;monitor_esql;monitor_inference;monitor_ml;monitor_reindex;monitor_rollup;monitor_snapshot;monitor_stats;monitor_text_structure;monitor_transform;monitor_watcher;post_behavioral_analytics_event;read_ccr;read_ilm;read_pipeline;read_slm
+type ElasticsearchClusterPrivilege string
+
+// ElasticsearchIndexGrant gives access to some indices, data streams or aliases.
+// +kubebuilder:validation:XValidation:rule="has(self.access) || has(self.privileges)",message="set access, privileges or both"
+type ElasticsearchIndexGrant struct {
+	// patterns of the names. Everything except the indices of the system matches *.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	// +required
+	Patterns []ElasticsearchPattern `json:"patterns"`
+
+	// access is the permission preset. ReadOnly reads documents, ReadWrite also changes them, and Owner can
+	// also create, configure and delete the indices.
+	// +optional
+	Access AccessLevel `json:"access,omitempty"`
+
+	// privileges are native privileges, added to the preset.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	// +optional
+	Privileges []ElasticsearchIndexPrivilege `json:"privileges,omitempty"`
+}
+
+// ElasticsearchUser holds Elasticsearch permissions.
+type ElasticsearchUser struct {
+	// indices the user has access to.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Indices []ElasticsearchIndexGrant `json:"indices,omitempty"`
+
+	// clusterPrivileges are native privileges on the whole cluster.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	// +optional
+	ClusterPrivileges []ElasticsearchClusterPrivilege `json:"clusterPrivileges,omitempty"`
+}
+
 // MongoDBRole is an existing role.
 type MongoDBRole struct {
 	// role is the name of a custom role, or one of read, readWrite, dbAdmin, readAnyDatabase and
@@ -500,7 +556,7 @@ type MongoDBUser struct {
 }
 
 // DatabaseUserSpec defines a user, its permissions and its credentials.
-// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch), has(self.mongodb), has(self.sqlserver), has(self.clickhouse)].filter(b, b).size() <= 1",message="only one engine block is allowed"
+// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch), has(self.mongodb), has(self.sqlserver), has(self.clickhouse), has(self.elasticsearch)].filter(b, b).size() <= 1",message="only one engine block is allowed"
 // +kubebuilder:validation:XValidation:rule="!has(self.authMethod) || self.authMethod != 'EntraID' || has(self.entraID)",message="EntraID needs entraID"
 type DatabaseUserSpec struct {
 	// serverRef is the server that holds the user.
@@ -561,6 +617,10 @@ type DatabaseUserSpec struct {
 	// opensearch holds OpenSearch permissions.
 	// +optional
 	OpenSearch *OpenSearchUser `json:"opensearch,omitempty"`
+
+	// elasticsearch holds Elasticsearch permissions.
+	// +optional
+	Elasticsearch *ElasticsearchUser `json:"elasticsearch,omitempty"`
 
 	// mongodb holds native permissions on MongoDB, Amazon DocumentDB and Azure DocumentDB.
 	// +optional

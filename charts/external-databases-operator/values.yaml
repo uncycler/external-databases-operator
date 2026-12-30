@@ -26,6 +26,7 @@ engines:
   - SQLServer
   - AzureSQLDatabase
   - ClickHouse
+  - Elasticsearch
 
 # Where the operator may read and write Secrets, and read ConfigMaps. Its own namespace is always
 # included. With clusterWide: false, list every namespace that holds a DatabaseServer or DatabaseUser.

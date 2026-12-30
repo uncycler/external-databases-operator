@@ -1,9 +1,10 @@
 # Design
 
 Status: agreed on 2026-12-28. For now, the operator manages databases and users on
-PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server and ClickHouse, and users on Redis, Valkey and
-OpenSearch, with passwords or client certificates. Amazon DocumentDB, Azure DocumentDB, Azure Cosmos
-DB, Azure SQL Database and ClickHouse Cloud are experimental.
+PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server and ClickHouse, and users on Redis, Valkey,
+OpenSearch and Elasticsearch, with passwords or client certificates. Amazon DocumentDB, Azure
+DocumentDB, Azure Cosmos DB, Azure SQL Database, ClickHouse Cloud and Elastic Cloud Hosted are
+experimental.
 
 ## Purpose
 
@@ -20,7 +21,7 @@ run in Kubernetes by another operator. The operator never provisions servers.
 - Services whose users are managed through a provider API, such as MongoDB Atlas
   or AWS ElastiCache
 - GCP IAM authentication
-- Elasticsearch
+- Elastic Cloud Serverless
 - A webhook that injects credentials into pods
 - Out-of-process engine plugins
 - Certificate revocation lists
@@ -43,8 +44,8 @@ own namespace, or cluster-wide ones that allow its namespace. Without
 `allowedNamespaces`, a cluster-wide resource allows no namespace. A
 `ClusterDatabase` can only reference a `ClusterDatabaseServer`.
 
-`Database` applies to PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server and ClickHouse. Redis and
-OpenSearch users reference a server directly.
+`Database` applies to PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server and ClickHouse. Redis,
+OpenSearch and Elasticsearch users reference a server directly.
 
 ### What `Database` manages
 
@@ -59,7 +60,7 @@ database costs.
   have several grants.
 - **Engine block**, for native permissions: PostgreSQL schema and table grants,
   MySQL privileges, MongoDB roles, SQL Server roles and grants, ClickHouse privileges, Redis ACL rules,
-  OpenSearch index and cluster permissions.
+  OpenSearch and Elasticsearch index and cluster permissions.
 
 At most one engine block is allowed, checked at admission. A block that does not
 match the server's engine is reported in the status.
@@ -76,8 +77,8 @@ The default is `<namespace>-<name>`, and `spec.username` overrides it.
 
 ## Engines
 
-PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, ClickHouse, Redis/Valkey and OpenSearch. Each is a Go package
-behind a common interface, compiled into the operator and enabled by a flag. The
+PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, ClickHouse, Redis/Valkey, OpenSearch and
+Elasticsearch. Each is a Go package behind a common interface, compiled into the operator and enabled by a flag. The
 interface separates the engine from the way its users are managed, so a
 provider API can be added later.
 
@@ -94,6 +95,10 @@ Redis users get a preset on key patterns, never the commands that administer the
 
 On OpenSearch, a user is a role and a mapping with the same name, plus an internal user if it
 has a password. The operator reports other roles mapped to the user, but does not change them.
+
+On Elasticsearch, a user is a role, plus a native user if it has a password, or a role mapping if it has a
+certificate. It is a separate engine, because its security API and its permissions differ from those of
+OpenSearch. API keys outlive their user, so the operator revokes them when it drops or adopts a user.
 
 Amazon DocumentDB, Azure DocumentDB and Azure Cosmos DB (RU) speak the protocol of MongoDB. They are
 engines of their own in the same package, because they differ in what they allow, and each refuses
@@ -149,6 +154,8 @@ reports failures. It never falls back to a weaker method on its own.
   user is logged in. It refuses certificates while `default` is open.
 - On OpenSearch, a user with a certificate has no internal user, because that would add a
   password as another way in.
+- Elasticsearch only accepts certificates with a paid licence or a trial. If the server resource lists `MTLS`
+  without one, the resource reports it.
 - On MongoDB, certificates also contain the organisation `external-databases-operator`. The server
   takes a client for a member of its cluster if the organisation fields of their certificates match.
 - On MongoDB, users with a password and with a certificate are different users. The operator drops
@@ -264,7 +271,7 @@ configurable too.
 On demand, by changing the value of the annotation
 `external-databases.mautadine.com/rotate-password`, or on a schedule that is off
 by default. MySQL, ClickHouse, Redis and Valkey accept the old password for another hour.
-PostgreSQL, MariaDB, OpenSearch, MongoDB and SQL Server cannot, so new connections may fail until the
+PostgreSQL, MariaDB, OpenSearch, Elasticsearch, MongoDB and SQL Server cannot, so new connections may fail until the
 pod reads the updated Secret.
 
 ## Lifecycle
@@ -273,7 +280,7 @@ pod reads the updated Secret.
 - **Proof of ownership:** the resource's ID is stored on the server, on PostgreSQL
   in the comment of the owner role, on MySQL, MariaDB, MongoDB and the services like it in a small
   database named `external_databases_operator`, on Redis and Valkey in a rule of the user that allows
-  nothing, on OpenSearch in the description of the role. On SQL Server, it is in an extended property of
+  nothing, on OpenSearch in the description of the role, on Elasticsearch in its metadata. On SQL Server, it is in an extended property of
   the database, and in the SID of the login, which the operator derives from the ID and the name.
   On ClickHouse, it is in a setting of a role that nobody has. It is written before or with the object.
   Nothing without the right ID is ever changed or dropped, even if the status of
@@ -330,6 +337,7 @@ still maintain, tested in CI.
 7. Cloud identities for the operator
 8. Cloud identities for users
 9. ClickHouse
+10. Elasticsearch
 
 Every engine must pass the same shared test suite against real servers in
 containers.

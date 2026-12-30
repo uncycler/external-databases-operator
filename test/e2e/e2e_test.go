@@ -32,6 +32,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/uncycler/external-databases-operator/test/clickhouseserver"
+	"github.com/uncycler/external-databases-operator/test/elasticsearchserver"
 	"github.com/uncycler/external-databases-operator/test/mongoserver"
 	"github.com/uncycler/external-databases-operator/test/mysqlserver"
 	"github.com/uncycler/external-databases-operator/test/opensearchserver"
@@ -1137,6 +1138,130 @@ spec:
 			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
 			run("delete", "database", "events", "-n", ns, "--timeout=1m")
 			run("delete", "databaseserver", "analytics", "-n", ns, "--timeout=1m")
+		})
+
+		It("should let a pod log in to Elasticsearch with a client certificate, as in the guide", func() {
+			run := func(args ...string) string {
+				GinkgoHelper()
+				output, err := utils.Run(exec.Command("kubectl", args...))
+				Expect(err).NotTo(HaveOccurred())
+				return output
+			}
+			apply := func(manifest string) {
+				GinkgoHelper()
+				cmd := exec.Command("kubectl", "apply", "-f", "-")
+				cmd.Stdin = strings.NewReader(manifest)
+				_, err := utils.Run(cmd)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			const ns = "e2e-elasticsearch"
+			run("create", "namespace", ns)
+			DeferCleanup(func() {
+				_, _ = utils.Run(exec.Command("kubectl", "delete", "namespace", ns, "--ignore-not-found", "--wait=false"))
+			})
+
+			By("running a server that trusts the CA published by the operator")
+			clientCA := run("get", "configmap", "external-databases-operator-client-ca", "-n", namespace,
+				"-o", `jsonpath={.data.ca\.crt}`)
+			serverCA, err := pgserver.NewCA()
+			Expect(err).NotTo(HaveOccurred())
+			cert, key, err := serverCA.Issue("search." + ns + ".svc")
+			Expect(err).NotTo(HaveOccurred())
+			run("create", "secret", "generic", "certs", "-n", ns, "--from-literal=ca.crt="+clientCA,
+				"--from-literal=server.crt="+string(cert), "--from-literal=server.key="+string(key))
+			run("create", "configmap", "server-ca", "-n", ns, "--from-literal=ca.crt="+string(serverCA.PEM))
+			run("create", "secret", "generic", "admin", "-n", ns, "--from-literal=password="+elasticsearchserver.Password)
+			run("create", "configmap", "settings", "-n", ns, "--from-literal=elasticsearch.yml="+elasticsearchserver.Settings)
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: search, namespace: ` + ns + `, labels: {app: search}}
+spec:
+  containers:
+    - name: search
+      image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+      env:
+        - {name: ELASTIC_PASSWORD, value: ` + elasticsearchserver.Password + `}
+        - {name: xpack.license.self_generated.type, value: trial}
+        - {name: ES_JAVA_OPTS, value: "-Xms700m -Xmx700m"}
+      volumeMounts:
+        - {name: certs, mountPath: /usr/share/elasticsearch/config/certs}
+        - {name: settings, mountPath: /usr/share/elasticsearch/config/elasticsearch.yml, subPath: elasticsearch.yml}
+      readinessProbe:
+        exec:
+          command: [sh, -c, "curl -skf -u ` + elasticsearchserver.RootUser + `:` + elasticsearchserver.Password + ` https://localhost:9200/_license"]
+        timeoutSeconds: 5
+        periodSeconds: 3
+  volumes:
+    - {name: certs, secret: {secretName: certs}}
+    - {name: settings, configMap: {name: settings}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: search, namespace: ` + ns + `}
+spec: {selector: {app: search}, ports: [{port: 9200}]}
+`)
+			run("wait", "pod/search", "-n", ns, "--for=condition=Ready", "--timeout=6m")
+			for path, body := range map[string]string{
+				"role/external_databases_operator": elasticsearchserver.AdminRole,
+				"user/external_databases_operator": `{"password": "` + elasticsearchserver.Password +
+					`", "roles": ["external_databases_operator"]}`,
+			} {
+				run("exec", "search", "-n", ns, "--", "curl", "-skf", "-X", "PUT", "https://localhost:9200/_security/"+path,
+					"-u", elasticsearchserver.RootUser+":"+elasticsearchserver.Password,
+					"-H", "Content-Type: application/json", "-d", body)
+			}
+			apply(`
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseServer
+metadata: {name: search, namespace: ` + ns + `}
+spec:
+  engine: Elasticsearch
+  endpoints: [{host: search.` + ns + `.svc}]
+  tls: {caRef: {kind: ConfigMap, name: server-ca}}
+  admin: {username: external_databases_operator, authMethod: Password, secretRef: {name: admin}}
+  authMethods: [MTLS]
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseUser
+metadata: {name: app, namespace: ` + ns + `}
+spec:
+  serverRef: {name: search}
+  elasticsearch: {indices: [{patterns: ["shop-*"], access: Owner}]}
+`)
+			run("wait", "databaseuser/app", "-n", ns, "--for=condition=Ready", "--timeout=4m")
+
+			By("logging in from a pod")
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: ` + ns + `}
+spec:
+  restartPolicy: Never
+  securityContext: {runAsUser: 1000, runAsNonRoot: true, fsGroup: 1000}
+  containers:
+    - name: client
+      image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+      command:
+        - sh
+        - -ec
+        - |
+          request() {
+            path=$1; shift
+            curl -sS --fail-with-body "$(cat /credentials/uri)$path" --cacert /credentials/ca.crt \
+              --cert /credentials/tls.crt --key /credentials/tls.key "$@"
+          }
+          request /shop-orders/_doc/1?refresh=true -X PUT -H 'Content-Type: application/json' -d '{"total": 42}'
+          request /shop-orders/_search
+          request /_security/_authenticate
+      volumeMounts: [{name: credentials, mountPath: /credentials, readOnly: true}]
+  volumes: [{name: credentials, secret: {secretName: app, defaultMode: 0440}}]
+`)
+			run("wait", "pod/client", "-n", ns, "--for=jsonpath={.status.phase}=Succeeded", "--timeout=2m")
+			Expect(run("logs", "client", "-n", ns)).To(And(
+				ContainSubstring(`"total": 42`), ContainSubstring(`"username":"`+ns+`-app"`)))
+			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
+			run("delete", "databaseserver", "search", "-n", ns, "--timeout=1m")
 		})
 
 		It("should let a pod log in to OpenSearch with a client certificate, as in the guide", func() {

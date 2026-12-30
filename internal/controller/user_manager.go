@@ -280,7 +280,8 @@ func (r *userManager) checkSettings(
 	if err := checkEngineBlocks(server.spec.Engine, postgreSQLBlock(user.Spec.PostgreSQL != nil),
 		mySQLBlock(user.Spec.MySQL != nil), redisBlock(user.Spec.Redis != nil),
 		openSearchBlock(user.Spec.OpenSearch != nil), mongoDBBlock(user.Spec.MongoDB != nil),
-		sqlServerBlock(user.Spec.SQLServer != nil), clickHouseBlock(user.Spec.ClickHouse != nil)); err != nil {
+		sqlServerBlock(user.Spec.SQLServer != nil), clickHouseBlock(user.Spec.ClickHouse != nil),
+		elasticsearchBlock(user.Spec.Elasticsearch != nil)); err != nil {
 		return "", err
 	}
 	if limit := maxUsername(server.spec.Engine); len(user.Spec.Username) > limit {
@@ -591,6 +592,14 @@ func (r *userManager) desiredUser(
 		for _, grant := range search.Indices {
 			desired.OpenSearch.Indices = append(desired.OpenSearch.Indices, engine.OpenSearchIndexGrant{
 				Patterns: toStrings(grant.Patterns), Level: accessLevels[grant.Access], Actions: toStrings(grant.Actions),
+			})
+		}
+	}
+	if search := user.Spec.Elasticsearch; search != nil {
+		desired.Elasticsearch = &engine.ElasticsearchAccess{ClusterPrivileges: toStrings(search.ClusterPrivileges)}
+		for _, grant := range search.Indices {
+			desired.Elasticsearch.Indices = append(desired.Elasticsearch.Indices, engine.ElasticsearchIndexGrant{
+				Patterns: toStrings(grant.Patterns), Level: accessLevels[grant.Access], Privileges: toStrings(grant.Privileges),
 			})
 		}
 	}

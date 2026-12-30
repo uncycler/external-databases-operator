@@ -32,6 +32,7 @@ import (
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
 	"github.com/uncycler/external-databases-operator/internal/engine/clickhouse"
+	"github.com/uncycler/external-databases-operator/internal/engine/elasticsearch"
 	"github.com/uncycler/external-databases-operator/internal/engine/mongodb"
 	"github.com/uncycler/external-databases-operator/internal/engine/mysql"
 	"github.com/uncycler/external-databases-operator/internal/engine/opensearch"
@@ -47,16 +48,17 @@ func testAccess(operatorNamespace string) ServerAccess {
 		Client:   k8sClient,
 		ClientCA: &ClientCAStore{Client: k8sClient, Namespace: operatorNamespace, Now: time.Now},
 		Engines: Engines{
-			externaldatabasesv1alpha1.EnginePostgreSQL: postgresql.Engine{},
-			externaldatabasesv1alpha1.EngineMySQL:      mysql.Engine{},
-			externaldatabasesv1alpha1.EngineMariaDB:    mysql.Engine{MariaDB: true},
-			externaldatabasesv1alpha1.EngineRedis:      redis.Engine{},
-			externaldatabasesv1alpha1.EngineValkey:     redis.Engine{Valkey: true},
-			externaldatabasesv1alpha1.EngineOpenSearch: opensearch.Engine{},
-			externaldatabasesv1alpha1.EngineMongoDB:    mongodb.Engine{Product: mongodb.MongoDB},
-			externaldatabasesv1alpha1.EngineCosmosDB:   mongodb.Engine{Product: mongodb.CosmosDB},
-			externaldatabasesv1alpha1.EngineSQLServer:  sqlserver.Engine{},
-			externaldatabasesv1alpha1.EngineClickHouse: clickhouse.Engine{},
+			externaldatabasesv1alpha1.EnginePostgreSQL:    postgresql.Engine{},
+			externaldatabasesv1alpha1.EngineMySQL:         mysql.Engine{},
+			externaldatabasesv1alpha1.EngineMariaDB:       mysql.Engine{MariaDB: true},
+			externaldatabasesv1alpha1.EngineRedis:         redis.Engine{},
+			externaldatabasesv1alpha1.EngineValkey:        redis.Engine{Valkey: true},
+			externaldatabasesv1alpha1.EngineOpenSearch:    opensearch.Engine{},
+			externaldatabasesv1alpha1.EngineMongoDB:       mongodb.Engine{Product: mongodb.MongoDB},
+			externaldatabasesv1alpha1.EngineCosmosDB:      mongodb.Engine{Product: mongodb.CosmosDB},
+			externaldatabasesv1alpha1.EngineSQLServer:     sqlserver.Engine{},
+			externaldatabasesv1alpha1.EngineClickHouse:    clickhouse.Engine{},
+			externaldatabasesv1alpha1.EngineElasticsearch: elasticsearch.Engine{},
 		},
 		OperatorNamespace: operatorNamespace,
 	}

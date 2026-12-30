@@ -44,6 +44,7 @@ jobs:
           TEST_OPENSEARCH_VERSIONS: "2 3"
           TEST_MONGODB_IMAGES: "mongo:7.0 mongo:8.0 mongo:8.3 mongo:9.0"
           TEST_CLICKHOUSE_VERSIONS: "25.8 26.3 26.8 26.12"
+          TEST_ELASTICSEARCH_VERSIONS: "8.19.27 9.6.0"
           # Running it accepts Microsoft's licence for the Developer edition.
           TEST_SQLSERVER_VERSIONS: "2019 2022 2025"
         run: |

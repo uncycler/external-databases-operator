@@ -87,14 +87,18 @@ var clientSettings = map[externaldatabasesv1alpha1.Engine]struct {
 	// passwordSuffix makes the generated passwords acceptable for servers that insist on several kinds of
 	// characters.
 	passwordSuffix string
+	// certificateOnly keeps the username out of the URI next to a certificate. Clients would send it with an
+	// empty password, and Elasticsearch then ignores the certificate.
+	certificateOnly bool
 }{
-	externaldatabasesv1alpha1.EnginePostgreSQL: {name: postgresqlScheme, scheme: postgresqlScheme, port: 5432, databases: true},
-	externaldatabasesv1alpha1.EngineMySQL:      {name: mysqlScheme, scheme: mysqlScheme, port: 3306, databases: true, twoPasswords: true},
-	externaldatabasesv1alpha1.EngineMariaDB:    {name: "mariadb", scheme: mysqlScheme, port: 3306, databases: true},
-	externaldatabasesv1alpha1.EngineRedis:      {name: redisScheme, scheme: redisScheme, port: 6379, twoPasswords: true},
-	externaldatabasesv1alpha1.EngineValkey:     {name: "valkey", scheme: redisScheme, port: 6379, twoPasswords: true},
-	externaldatabasesv1alpha1.EngineOpenSearch: {name: "opensearch", scheme: httpScheme, port: 9200},
-	externaldatabasesv1alpha1.EngineMongoDB:    {name: mongoDBScheme, scheme: mongoDBScheme, port: 27017, databases: true},
+	externaldatabasesv1alpha1.EnginePostgreSQL:    {name: postgresqlScheme, scheme: postgresqlScheme, port: 5432, databases: true},
+	externaldatabasesv1alpha1.EngineMySQL:         {name: mysqlScheme, scheme: mysqlScheme, port: 3306, databases: true, twoPasswords: true},
+	externaldatabasesv1alpha1.EngineMariaDB:       {name: "mariadb", scheme: mysqlScheme, port: 3306, databases: true},
+	externaldatabasesv1alpha1.EngineRedis:         {name: redisScheme, scheme: redisScheme, port: 6379, twoPasswords: true},
+	externaldatabasesv1alpha1.EngineValkey:        {name: "valkey", scheme: redisScheme, port: 6379, twoPasswords: true},
+	externaldatabasesv1alpha1.EngineOpenSearch:    {name: "opensearch", scheme: httpScheme, port: 9200, certificateOnly: true},
+	externaldatabasesv1alpha1.EngineElasticsearch: {name: "elasticsearch", scheme: httpScheme, port: 9200, certificateOnly: true},
+	externaldatabasesv1alpha1.EngineMongoDB:       {name: mongoDBScheme, scheme: mongoDBScheme, port: 27017, databases: true},
 	externaldatabasesv1alpha1.EngineAmazonDocumentDB: {
 		name: "documentdb", scheme: mongoDBScheme, port: 27017, databases: true,
 	},
@@ -142,20 +146,26 @@ func tlsDisabled(server *externaldatabasesv1alpha1.DatabaseServerSpec) bool {
 	return server.TLS != nil && server.TLS.Insecure == externaldatabasesv1alpha1.InsecureDisableTLS
 }
 
-// data returns the content of the Secret. The templates see the standard keys.
-func (c credentials) data(templates map[string]string) (map[string][]byte, error) {
-	settings := clientSettings[c.server.Engine]
+// addresses returns the host and port of every endpoint.
+func (c credentials) addresses(defaultPort int32) []string {
+	if c.server.Engine == externaldatabasesv1alpha1.EngineClickHouse && tlsDisabled(c.server) {
+		defaultPort = 8123
+	}
 	addresses := make([]string, 0, len(c.server.Endpoints))
 	for _, endpoint := range c.server.Endpoints {
-		port := settings.port
-		if c.server.Engine == externaldatabasesv1alpha1.EngineClickHouse && tlsDisabled(c.server) {
-			port = 8123
-		}
+		port := defaultPort
 		if endpoint.Port != nil {
 			port = *endpoint.Port
 		}
 		addresses = append(addresses, net.JoinHostPort(endpoint.Host, strconv.Itoa(int(port))))
 	}
+	return addresses
+}
+
+// data returns the content of the Secret. The templates see the standard keys.
+func (c credentials) data(templates map[string]string) (map[string][]byte, error) {
+	settings := clientSettings[c.server.Engine]
+	addresses := c.addresses(settings.port)
 	host, port, err := net.SplitHostPort(addresses[0])
 	if err != nil {
 		return nil, problemf(reasonInvalidConfiguration, "invalid endpoint: %w", err)
@@ -181,6 +191,9 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 		}
 	default:
 		values[corev1.TLSCertKey], values[corev1.TLSPrivateKeyKey] = string(c.cert), string(c.key)
+		if settings.certificateOnly {
+			userInfo = nil
+		}
 	}
 	sslMode := "verify-full"
 	if c.server.TLS != nil {

@@ -230,6 +230,20 @@ type OpenSearchIndexGrant struct {
 	Actions []string
 }
 
+// ElasticsearchAccess is what a user may do on an Elasticsearch cluster.
+type ElasticsearchAccess struct {
+	Indices           []ElasticsearchIndexGrant
+	ClusterPrivileges []string
+}
+
+// ElasticsearchIndexGrant gives access to the indices that match one of the patterns.
+type ElasticsearchIndexGrant struct {
+	Patterns []string
+	// Level is AccessConnect when only the privileges count.
+	Level      AccessLevel
+	Privileges []string
+}
+
 // MongoDBAccess holds native MongoDB permissions.
 type MongoDBAccess struct {
 	Roles      []MongoDBRole
@@ -309,6 +323,7 @@ type User struct {
 	MySQLGrants        []MySQLGrant
 	Redis              *RedisAccess
 	OpenSearch         *OpenSearchAccess
+	Elasticsearch      *ElasticsearchAccess
 	MongoDB            *MongoDBAccess
 	SQLServerRoles     []SQLServerRole
 	SQLServerGrants    []SQLServerGrant

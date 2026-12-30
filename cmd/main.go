@@ -44,6 +44,7 @@ import (
 	"github.com/uncycler/external-databases-operator/internal/cloud"
 	"github.com/uncycler/external-databases-operator/internal/controller"
 	"github.com/uncycler/external-databases-operator/internal/engine/clickhouse"
+	"github.com/uncycler/external-databases-operator/internal/engine/elasticsearch"
 	"github.com/uncycler/external-databases-operator/internal/engine/mongodb"
 	"github.com/uncycler/external-databases-operator/internal/engine/mysql"
 	"github.com/uncycler/external-databases-operator/internal/engine/opensearch"
@@ -80,6 +81,7 @@ var availableEngines = controller.Engines{
 	externaldatabasesv1alpha1.EngineSQLServer:        sqlserver.Engine{},
 	externaldatabasesv1alpha1.EngineAzureSQLDatabase: sqlserver.Engine{Azure: true},
 	externaldatabasesv1alpha1.EngineClickHouse:       clickhouse.Engine{},
+	externaldatabasesv1alpha1.EngineElasticsearch:    elasticsearch.Engine{},
 }
 
 // selectEngines returns the engines named in a comma-separated list.
@@ -131,7 +133,7 @@ func main() {
 		"The namespace holding the Secrets and ConfigMaps of cluster-wide servers. Defaults to $POD_NAMESPACE.")
 	flag.StringVar(&engineNames, "engines", "PostgreSQL,MySQL,MariaDB,Redis,Valkey,OpenSearch,"+
 		"MongoDB,AmazonDocumentDB,AzureDocumentDB,CosmosDB,"+
-		"SQLServer,AzureSQLDatabase,ClickHouse",
+		"SQLServer,AzureSQLDatabase,ClickHouse,Elasticsearch",
 		"Comma-separated list of database engines to enable.")
 	flag.StringVar(&identityNamespaces, "cloud-identity-namespaces", "",
 		"Comma-separated list of namespaces where a DatabaseServer may use the operator's own AWS or Azure identity. "+

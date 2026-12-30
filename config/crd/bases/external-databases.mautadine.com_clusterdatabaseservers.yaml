@@ -306,6 +306,7 @@ spec:
                 - SQLServer
                 - AzureSQLDatabase
                 - ClickHouse
+                - Elasticsearch
                 type: string
                 x-kubernetes-validations:
                 - message: engine is immutable

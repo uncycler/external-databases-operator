@@ -50,7 +50,7 @@ const (
 )
 
 // Engine is a supported database engine.
-// +kubebuilder:validation:Enum=PostgreSQL;MySQL;MariaDB;Redis;Valkey;OpenSearch;MongoDB;AmazonDocumentDB;AzureDocumentDB;CosmosDB;SQLServer;AzureSQLDatabase;ClickHouse
+// +kubebuilder:validation:Enum=PostgreSQL;MySQL;MariaDB;Redis;Valkey;OpenSearch;MongoDB;AmazonDocumentDB;AzureDocumentDB;CosmosDB;SQLServer;AzureSQLDatabase;ClickHouse;Elasticsearch
 type Engine string
 
 const (
@@ -73,6 +73,8 @@ const (
 	EngineAzureSQLDatabase Engine = "AzureSQLDatabase"
 	// EngineClickHouse is ClickHouse. ClickHouse Cloud is experimental.
 	EngineClickHouse Engine = "ClickHouse"
+	// EngineElasticsearch only has users. It has no logical databases.
+	EngineElasticsearch Engine = "Elasticsearch"
 )
 
 // AuthMethod is a way of authenticating to a server.

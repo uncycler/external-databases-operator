@@ -4,15 +4,16 @@ A Kubernetes operator that manages databases, users and permissions on database
 servers it does not run, and delivers credentials that pods can mount directly.
 
 > **Status: early development.** The operator manages databases and users on
-> PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server and ClickHouse, and users on Redis, Valkey and
-> OpenSearch, with passwords or client certificates (mTLS). This includes Amazon RDS, Amazon Aurora and
-> the Azure Database services. Cloud identities at AWS and Azure, Amazon DocumentDB, Azure DocumentDB,
-> Azure Cosmos DB for MongoDB, Azure SQL Database and ClickHouse Cloud are experimental. The API can
-> still change between releases.
+> PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server and ClickHouse, and users on Redis, Valkey,
+> OpenSearch and Elasticsearch, with passwords or client certificates (mTLS). This includes Amazon RDS,
+> Amazon Aurora and the Azure Database services. Cloud identities at AWS and Azure, Amazon DocumentDB,
+> Azure DocumentDB, Azure Cosmos DB for MongoDB, Azure SQL Database, ClickHouse Cloud and Elastic Cloud
+> Hosted are experimental. The API can still change between releases.
 
 ## Goals
 
-- One API for PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, ClickHouse, Redis/Valkey and OpenSearch
+- One API for PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, ClickHouse, Redis/Valkey,
+  OpenSearch and Elasticsearch
 - mTLS, passwords over verified TLS, Microsoft Entra ID and AWS IAM, declared per server and never
   silently downgraded
 - One Secret per user, mounted as a normal volume
@@ -81,8 +82,9 @@ metrics:
   [MongoDB](docs/engines/mongodb.md),
   [SQL Server](docs/engines/sqlserver.md),
   [ClickHouse](docs/engines/clickhouse.md),
-  [Redis and Valkey](docs/engines/redis.md), and
-  [OpenSearch](docs/engines/opensearch.md) guides.
+  [Redis and Valkey](docs/engines/redis.md),
+  [OpenSearch](docs/engines/opensearch.md), and
+  [Elasticsearch](docs/engines/elasticsearch.md) guides.
 
 ### Upgrade
 
@@ -129,6 +131,7 @@ signatures, your own CA and metrics.
 - [ClickHouse](docs/engines/clickhouse.md)
 - [Redis and Valkey](docs/engines/redis.md)
 - [OpenSearch](docs/engines/opensearch.md)
+- [Elasticsearch](docs/engines/elasticsearch.md)
 - [Logging in with a cloud identity](docs/cloud-identity.md), at AWS and Azure
 - [Design](docs/design.md)
 - [Releasing](docs/releasing.md)

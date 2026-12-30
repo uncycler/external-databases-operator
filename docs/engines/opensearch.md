@@ -1,7 +1,7 @@
 # Preparing an OpenSearch cluster
 
 The operator uses the REST API of the security plugin, which is part of the standard
-distribution. Elasticsearch has another API and is not supported.
+distribution. Elasticsearch has another API, and [its own guide](elasticsearch.md).
 
 Tested versions: OpenSearch 2.19 and 3.
 
@@ -155,15 +155,14 @@ the operator recognises its own users.
 
 ## Using the credentials
 
-`uri` is the address of the cluster, without the username and password:
+`uri` is the address of the cluster. With a certificate:
 
 ```sh
 curl "$(cat /credentials/uri)/shop-orders/_search" --cacert /credentials/ca.crt \
   --cert /credentials/tls.crt --key /credentials/tls.key
 ```
 
-With a password, replace the last line by
-`-u "$(cat /credentials/username):$(cat /credentials/password)"`.
+With a password, `uri` also contains the username and the password. Leave out the last line.
 
 ## Changing the password
 

@@ -158,6 +158,8 @@ var _ = Describe("OpenSearch", func() {
 		withCertificate := getSecret()
 		Expect(withCertificate.Data).NotTo(HaveKey("password"))
 		Expect(string(withCertificate.Data["type"])).To(Equal("opensearch"))
+		Expect(string(withCertificate.Data["uri"])).To(Equal("https://" +
+			string(withCertificate.Data["host"]) + ":" + string(withCertificate.Data["port"])))
 		Expect(login(withCertificate)).To(Succeed())
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
 		Expect(getSecret().ResourceVersion).To(Equal(withCertificate.ResourceVersion))
