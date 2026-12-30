@@ -100,12 +100,12 @@ func describeMySQL(kind externaldatabasesv1alpha1.Engine) {
 		}
 		return readyReason(user.Status.Conditions)
 	}
-	createUser := func(method externaldatabasesv1alpha1.AuthMethod) *externaldatabasesv1alpha1.DatabaseUser {
+	createUser := func() *externaldatabasesv1alpha1.DatabaseUser {
 		GinkgoHelper()
 		user := &externaldatabasesv1alpha1.DatabaseUser{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "app"},
 			Spec: externaldatabasesv1alpha1.DatabaseUserSpec{
-				ServerRef: externaldatabasesv1alpha1.ServerReference{Name: "db"}, AuthMethod: method,
+				ServerRef: externaldatabasesv1alpha1.ServerReference{Name: "db"}, AuthMethod: password,
 				Grants: []externaldatabasesv1alpha1.DatabaseGrant{{
 					DatabaseRef: externaldatabasesv1alpha1.DatabaseReference{Name: "shop"},
 					Access:      externaldatabasesv1alpha1.AccessReadWrite,
@@ -203,7 +203,7 @@ func describeMySQL(kind externaldatabasesv1alpha1.Engine) {
 	})
 
 	It("creates a user with a password, and changes it", func() {
-		user := createUser(password)
+		user := createUser()
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable), "%+v", user.Status.Conditions)
 		first := getSecret()
 		Expect(login(first)).To(Succeed())
@@ -248,7 +248,7 @@ func describeMySQL(kind externaldatabasesv1alpha1.Engine) {
 	})
 
 	It("moves between a password and a certificate, and to the next CA", func() {
-		user := createUser(password)
+		user := createUser()
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
 		withPassword := getSecret()
 
@@ -285,7 +285,7 @@ func describeMySQL(kind externaldatabasesv1alpha1.Engine) {
 	})
 
 	It("applies native grants, and reports missing tables", func() {
-		user := createUser(password)
+		user := createUser()
 		user.Spec.Grants = nil
 		user.Spec.MySQL = &externaldatabasesv1alpha1.MySQLUser{Grants: []externaldatabasesv1alpha1.MySQLGrant{{
 			DatabaseRef: externaldatabasesv1alpha1.DatabaseReference{Name: "shop"},
@@ -303,7 +303,7 @@ func describeMySQL(kind externaldatabasesv1alpha1.Engine) {
 	})
 
 	It("reports settings of another engine and names that are too long", func() {
-		user := createUser(password)
+		user := createUser()
 		user.Spec.PostgreSQL = &externaldatabasesv1alpha1.PostgreSQLUser{MemberOf: []string{"x"}}
 		Expect(k8sClient.Update(ctx, user)).To(Succeed())
 		Expect(reconcileUser(user)).To(Equal(reasonInvalidConfiguration))
@@ -324,7 +324,7 @@ func describeMySQL(kind externaldatabasesv1alpha1.Engine) {
 	It("drops the user, then the database", func() {
 		db.Spec.DeletionPolicy = externaldatabasesv1alpha1.DeletionPolicyDelete
 		Expect(k8sClient.Update(ctx, db)).To(Succeed())
-		user := createUser(password)
+		user := createUser()
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
 		secret := getSecret()
 		Expect(k8sClient.Delete(ctx, db)).To(Succeed())
