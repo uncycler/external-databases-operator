@@ -5,9 +5,10 @@ servers it does not run, and delivers credentials that pods can mount directly.
 
 > **Status: early development.** The operator manages databases and users on
 > PostgreSQL, MySQL, MariaDB, MongoDB and SQL Server, and users on Redis, Valkey and OpenSearch,
-> with passwords or client certificates (mTLS). Cloud identities at AWS and Azure, Amazon
-> DocumentDB, Azure DocumentDB, Azure Cosmos DB and Azure SQL Database are experimental. The API
-> can still change between releases.
+> with passwords or client certificates (mTLS). This includes Amazon RDS, Amazon Aurora and the Azure
+> Database services. Cloud identities at AWS and Azure, Amazon DocumentDB, Azure DocumentDB, Azure
+> Cosmos DB for MongoDB and Azure SQL Database are experimental. The API can still change between
+> releases.
 
 ## Goals
 
@@ -121,7 +122,7 @@ signatures, your own CA and metrics.
 - [PostgreSQL](docs/engines/postgresql.md)
 - [MySQL and MariaDB](docs/engines/mysql.md)
 - [MongoDB](docs/engines/mongodb.md)
-- [Amazon DocumentDB, Azure DocumentDB and Azure Cosmos DB](docs/engines/documentdb-cosmosdb.md)
+- [Amazon DocumentDB, Azure DocumentDB and Azure Cosmos DB for MongoDB](docs/engines/documentdb-cosmosdb.md)
 - [SQL Server](docs/engines/sqlserver.md)
 - [Azure SQL Database](docs/engines/azure-sql-database.md)
 - [Redis and Valkey](docs/engines/redis.md)

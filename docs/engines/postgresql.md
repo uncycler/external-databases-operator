@@ -1,5 +1,15 @@
 # Preparing a PostgreSQL server
 
+## Services at AWS and Azure
+
+| Service | Supported |
+|---|---|
+| Amazon RDS for PostgreSQL and Amazon Aurora PostgreSQL | Yes, not tested on real servers yet |
+| Azure Database for PostgreSQL, flexible server | Yes, not tested on real servers yet |
+| Azure Database for PostgreSQL, elastic clusters | No. They have a single database, and refuse to create others |
+| Azure Cosmos DB for PostgreSQL | No. Microsoft is retiring it |
+| Amazon Aurora DSQL | No. It has a single database, and differs too much from PostgreSQL |
+
 ## Admin account
 
 The operator does not need a superuser. Create a role that can manage roles and
