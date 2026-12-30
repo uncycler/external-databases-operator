@@ -108,6 +108,12 @@ func newUser(mutate func(*DatabaseUserSpec)) *DatabaseUser {
 	return u
 }
 
+func clickHouseGrant(tables []string, privileges ...ClickHousePrivilege) *ClickHouseUser {
+	return &ClickHouseUser{Grants: []ClickHouseGrant{{
+		DatabaseRef: DatabaseReference{Name: shopName}, Tables: tables, Privileges: privileges,
+	}}}
+}
+
 func sqlServerGrant(schema string, objects []string, permissions ...SQLServerPermission) *SQLServerUser {
 	return &SQLServerUser{Grants: []SQLServerGrant{{
 		DatabaseRef: DatabaseReference{Name: shopName}, Schema: schema, Objects: objects, Permissions: permissions,
@@ -205,6 +211,9 @@ var _ = Describe("DatabaseServer", func() {
 		Entry("passwords on Cosmos DB", func(s *DatabaseServerSpec) {
 			s.Engine, s.AuthMethods = EngineCosmosDB, []AuthMethod{AuthMethodPassword}
 		}, ""),
+		Entry("ClickHouse cluster", func(s *DatabaseServerSpec) {
+			s.Engine, s.ClickHouse = EngineClickHouse, &ClickHouseServer{Cluster: "prod"}
+		}, ""),
 		Entry("certificates on SQL Server", func(s *DatabaseServerSpec) { s.Engine = EngineSQLServer }, "does not support MTLS"),
 		Entry("passwords on SQL Server", func(s *DatabaseServerSpec) {
 			s.Engine, s.AuthMethods = EngineSQLServer, []AuthMethod{AuthMethodPassword}
@@ -285,6 +294,14 @@ var _ = Describe("DatabaseServer", func() {
 		Entry("password plugin on MySQL", func(s *DatabaseServerSpec) {
 			s.Engine, s.MySQL = EngineMySQL, &MySQLServer{PasswordPlugin: MariaDBNative}
 		}, "only applies to MariaDB"),
+		Entry("ClickHouse settings on PostgreSQL", func(s *DatabaseServerSpec) { s.ClickHouse = &ClickHouseServer{Cluster: "a"} },
+			"clickhouse settings only apply to ClickHouse"),
+		Entry("malformed ClickHouse cluster", func(s *DatabaseServerSpec) {
+			s.Engine, s.ClickHouse = EngineClickHouse, &ClickHouseServer{Cluster: "a` b"}
+		}, "should match"),
+		Entry("identity on ClickHouse", func(s *DatabaseServerSpec) {
+			s.Engine, s.AuthMethods = EngineClickHouse, []AuthMethod{AuthMethodAWSIAM}
+		}, "only use AWSIAM on"),
 		Entry("MySQL settings on PostgreSQL", func(s *DatabaseServerSpec) { s.MySQL = &MySQLServer{} },
 			"only apply to MySQL and MariaDB"),
 		Entry("PostgreSQL settings on MySQL", func(s *DatabaseServerSpec) {
@@ -613,6 +630,14 @@ var _ = Describe("DatabaseUser", func() {
 		Entry("administrative SQL Server role", func(u *DatabaseUserSpec) {
 			u.SQLServer = &SQLServerUser{Roles: []SQLServerRole{{DatabaseRef: DatabaseReference{Name: shopName}, Role: "DB_Owner"}}}
 		}, "roles that administer"),
+		Entry("privileges on ClickHouse", func(u *DatabaseUserSpec) {
+			u.ClickHouse = clickHouseGrant([]string{"events"}, "SELECT", "ALTER TABLE", "dictGet")
+		}, ""),
+		Entry("pattern of ClickHouse tables", func(u *DatabaseUserSpec) {
+			u.ClickHouse = clickHouseGrant([]string{"events*"}, "SELECT")
+		}, "should match"),
+		Entry("privilege on the ClickHouse server", func(u *DatabaseUserSpec) { u.ClickHouse = clickHouseGrant(nil, "URL") },
+			"Unsupported value"),
 		Entry("identity", func(u *DatabaseUserSpec) {
 			u.AuthMethod, u.EntraID = AuthMethodEntraID, &EntraIdentity{ClientID: "00112233-4455-6677-8899-AAbbccddeeff"}
 		}, ""),

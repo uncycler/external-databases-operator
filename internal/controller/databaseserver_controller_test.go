@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
+	"github.com/uncycler/external-databases-operator/internal/engine/clickhouse"
 	"github.com/uncycler/external-databases-operator/internal/engine/mongodb"
 	"github.com/uncycler/external-databases-operator/internal/engine/mysql"
 	"github.com/uncycler/external-databases-operator/internal/engine/opensearch"
@@ -55,6 +56,7 @@ func testAccess(operatorNamespace string) ServerAccess {
 			externaldatabasesv1alpha1.EngineMongoDB:    mongodb.Engine{Product: mongodb.MongoDB},
 			externaldatabasesv1alpha1.EngineCosmosDB:   mongodb.Engine{Product: mongodb.CosmosDB},
 			externaldatabasesv1alpha1.EngineSQLServer:  sqlserver.Engine{},
+			externaldatabasesv1alpha1.EngineClickHouse: clickhouse.Engine{},
 		},
 		OperatorNamespace: operatorNamespace,
 	}

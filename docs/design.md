@@ -1,9 +1,9 @@
 # Design
 
 Status: agreed on 2026-12-28. For now, the operator manages databases and users on
-PostgreSQL, MySQL, MariaDB, MongoDB and SQL Server, and users on Redis, Valkey and OpenSearch, with
-passwords or client certificates. Amazon DocumentDB, Azure DocumentDB, Azure Cosmos DB and Azure SQL
-Database are experimental.
+PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server and ClickHouse, and users on Redis, Valkey and
+OpenSearch, with passwords or client certificates. Amazon DocumentDB, Azure DocumentDB, Azure Cosmos
+DB, Azure SQL Database and ClickHouse Cloud are experimental.
 
 ## Purpose
 
@@ -43,8 +43,8 @@ own namespace, or cluster-wide ones that allow its namespace. Without
 `allowedNamespaces`, a cluster-wide resource allows no namespace. A
 `ClusterDatabase` can only reference a `ClusterDatabaseServer`.
 
-`Database` applies to PostgreSQL, MySQL, MariaDB, MongoDB and SQL Server. Redis and OpenSearch users
-reference a server directly.
+`Database` applies to PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server and ClickHouse. Redis and
+OpenSearch users reference a server directly.
 
 ### What `Database` manages
 
@@ -58,7 +58,8 @@ database costs.
 - **Presets**, granted per database: `ReadOnly`, `ReadWrite`, `Owner`. A user can
   have several grants.
 - **Engine block**, for native permissions: PostgreSQL schema and table grants,
-  MySQL privileges, MongoDB roles, SQL Server roles and grants, Redis ACL rules, OpenSearch index and cluster permissions.
+  MySQL privileges, MongoDB roles, SQL Server roles and grants, ClickHouse privileges, Redis ACL rules,
+  OpenSearch index and cluster permissions.
 
 At most one engine block is allowed, checked at admission. A block that does not
 match the server's engine is reported in the status.
@@ -75,7 +76,7 @@ The default is `<namespace>-<name>`, and `spec.username` overrides it.
 
 ## Engines
 
-PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, Redis/Valkey and OpenSearch. Each is a Go package
+PostgreSQL, MySQL, MariaDB, MongoDB, SQL Server, ClickHouse, Redis/Valkey and OpenSearch. Each is a Go package
 behind a common interface, compiled into the operator and enabled by a flag. The
 interface separates the engine from the way its users are managed, so a
 provider API can be added later.
@@ -119,6 +120,11 @@ rights on the whole server, and refuses logins that have any. A user that loses 
 also loses the schemas it owns. The server then drops the permissions of others on them, so the operator
 puts these back in the same transaction.
 
+On ClickHouse, the operator uses the HTTP interface. An account can only give privileges that it has
+itself, so the operator's account can read all data. The operator refuses privileges that reach beyond
+databases, such as reading files or other servers. If the resource names a cluster, changes apply to all
+of its nodes, once if they share their users and on each node if they do not.
+
 ## Authentication
 
 A server lists its allowed methods in order of preference. A user gets the first
@@ -149,6 +155,8 @@ reports failures. It never falls back to a weaker method on its own.
   the one that is no longer needed.
 - The cloud services that speak the protocol of MongoDB get passwords only.
 - SQL Server has no login with a client certificate. It gets passwords only.
+- ClickHouse only looks at the name in a certificate, from any CA that it trusts. The guide has the server
+  trust no other CA than that of the operator.
 - With Entra ID and AWS IAM, the pod logs in with its own identity and gets its own token. The operator only
   creates the user. It never handles a token of an application, and cannot check the login, which the status
   says.
@@ -241,6 +249,7 @@ One Secret is created beside each `DatabaseUser` and mounted as a normal volume.
 | Keys | Present |
 |---|---|
 | `type`, `host`, `port`, `username`, `database`, `uri`, `ca.crt` | Where they apply. On Azure SQL Database with Entra ID, `username` is the client ID |
+| `native-uri` | ClickHouse, if the server resource has the port of the native protocol |
 | `region` | AWS IAM |
 | `password` | Password authentication |
 | `tls.crt`, `tls.key` | mTLS |
@@ -254,7 +263,7 @@ configurable too.
 
 On demand, by changing the value of the annotation
 `external-databases.mautadine.com/rotate-password`, or on a schedule that is off
-by default. MySQL, Redis and Valkey accept the old password for another hour.
+by default. MySQL, ClickHouse, Redis and Valkey accept the old password for another hour.
 PostgreSQL, MariaDB, OpenSearch, MongoDB and SQL Server cannot, so new connections may fail until the
 pod reads the updated Secret.
 
@@ -265,7 +274,8 @@ pod reads the updated Secret.
   in the comment of the owner role, on MySQL, MariaDB, MongoDB and the services like it in a small
   database named `external_databases_operator`, on Redis and Valkey in a rule of the user that allows
   nothing, on OpenSearch in the description of the role. On SQL Server, it is in an extended property of
-  the database, and in the SID of the login, which the operator derives from the ID and the name. It is written before or with the object.
+  the database, and in the SID of the login, which the operator derives from the ID and the name.
+  On ClickHouse, it is in a setting of a role that nobody has. It is written before or with the object.
   Nothing without the right ID is ever changed or dropped, even if the status of
   the resource is lost or wrong.
 - **Drift:** permissions are checked every 10 minutes by default, configurable per
@@ -283,7 +293,7 @@ pod reads the updated Secret.
   fails, the user stays blocked and the status explains why. On MySQL and MariaDB,
   tables have no owner, but a user that defined views or routines stays blocked until
   they have another definer. On SQL Server, owned objects move to `dbo`, and a user stays without access
-  while a procedure runs as that user.
+  while a procedure runs as that user. On ClickHouse, a user stays blocked while views run with its rights.
 - **Dependents:** a finalizer blocks deletion of a server or database that is
   still referenced, and the status lists the dependents. The annotation
   `external-databases.mautadine.com/force-delete: "true"` removes a resource
@@ -319,6 +329,7 @@ still maintain, tested in CI.
 6. SQL Server
 7. Cloud identities for the operator
 8. Cloud identities for users
+9. ClickHouse
 
 Every engine must pass the same shared test suite against real servers in
 containers.

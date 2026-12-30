@@ -43,6 +43,7 @@ jobs:
           TEST_REDIS_IMAGES: "redis:7.4 redis:8.2 redis:8.8 redis:8.10 redis:8.12 valkey/valkey:7.2 valkey/valkey:8.0 valkey/valkey:8.1 valkey/valkey:9.0 valkey/valkey:9.1 valkey/valkey:9.2"
           TEST_OPENSEARCH_VERSIONS: "2 3"
           TEST_MONGODB_IMAGES: "mongo:7.0 mongo:8.0 mongo:8.3 mongo:9.0"
+          TEST_CLICKHOUSE_VERSIONS: "25.8 26.3 26.8 26.12"
           # Running it accepts Microsoft's licence for the Developer edition.
           TEST_SQLSERVER_VERSIONS: "2019 2022 2025"
         run: |

@@ -31,6 +31,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/uncycler/external-databases-operator/test/clickhouseserver"
 	"github.com/uncycler/external-databases-operator/test/mongoserver"
 	"github.com/uncycler/external-databases-operator/test/mysqlserver"
 	"github.com/uncycler/external-databases-operator/test/opensearchserver"
@@ -1004,6 +1005,138 @@ spec:
 			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
 			run("delete", "database", "shop", "-n", ns, "--timeout=1m")
 			run("delete", "databaseserver", "sqlserver", "-n", ns, "--timeout=1m")
+		})
+
+		It("should let a pod log in to ClickHouse with a client certificate, as in the guide", func() {
+			run := func(args ...string) string {
+				GinkgoHelper()
+				output, err := utils.Run(exec.Command("kubectl", args...))
+				Expect(err).NotTo(HaveOccurred())
+				return output
+			}
+			apply := func(manifest string) {
+				GinkgoHelper()
+				cmd := exec.Command("kubectl", "apply", "-f", "-")
+				cmd.Stdin = strings.NewReader(manifest)
+				_, err := utils.Run(cmd)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			const ns = "e2e-clickhouse"
+			run("create", "namespace", ns)
+			DeferCleanup(func() {
+				_, _ = utils.Run(exec.Command("kubectl", "delete", "namespace", ns, "--ignore-not-found", "--wait=false"))
+			})
+
+			By("running a server that trusts the CA published by the operator")
+			clientCA := run("get", "configmap", "external-databases-operator-client-ca", "-n", namespace,
+				"-o", `jsonpath={.data.ca\.crt}`)
+			serverCA, err := pgserver.NewCA()
+			Expect(err).NotTo(HaveOccurred())
+			cert, key, err := serverCA.Issue("clickhouse." + ns + ".svc")
+			Expect(err).NotTo(HaveOccurred())
+			run("create", "secret", "generic", "certs", "-n", ns, "--from-literal=ca.crt="+clientCA,
+				"--from-literal=server.crt="+string(cert), "--from-literal=server.key="+string(key))
+			run("create", "configmap", "server-ca", "-n", ns, "--from-literal=ca.crt="+string(serverCA.PEM))
+			run("create", "secret", "generic", "admin", "-n", ns, "--from-literal=password="+clickhouseserver.Password)
+			run("create", "configmap", "settings", "-n", ns, "--from-literal=tls.xml="+clickhouseserver.Settings)
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: clickhouse, namespace: ` + ns + `, labels: {app: clickhouse}}
+spec:
+  containers:
+    - name: clickhouse
+      image: clickhouse/clickhouse-server:26.8
+      env:
+        - {name: CLICKHOUSE_USER, value: ` + clickhouseserver.RootUser + `}
+        - {name: CLICKHOUSE_PASSWORD, value: ` + clickhouseserver.Password + `}
+        - {name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT, value: "1"}
+      volumeMounts:
+        - {name: certs, mountPath: /etc/clickhouse-server/certs}
+        - {name: settings, mountPath: /etc/clickhouse-server/config.d/tls.xml, subPath: tls.xml}
+      readinessProbe:
+        tcpSocket: {port: 8443}
+        periodSeconds: 2
+  volumes:
+    - {name: certs, secret: {secretName: certs}}
+    - {name: settings, configMap: {name: settings}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: clickhouse, namespace: ` + ns + `}
+spec: {selector: {app: clickhouse}, ports: [{name: https, port: 8443}, {name: native, port: 9440}]}
+`)
+			run("wait", "pod/clickhouse", "-n", ns, "--for=condition=Ready", "--timeout=4m")
+			for _, statement := range clickhouseserver.AdminStatements("external_databases_operator",
+				"sha256_password BY '"+clickhouseserver.Password+"'", "") {
+				run("exec", "clickhouse", "-n", ns, "--", "clickhouse-client", "--user", clickhouseserver.RootUser,
+					"--password", clickhouseserver.Password, "--query", statement)
+			}
+			apply(`
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseServer
+metadata: {name: analytics, namespace: ` + ns + `}
+spec:
+  engine: ClickHouse
+  endpoints: [{host: clickhouse.` + ns + `.svc}]
+  tls: {caRef: {kind: ConfigMap, name: server-ca}}
+  admin: {username: external_databases_operator, authMethod: Password, secretRef: {name: admin}}
+  authMethods: [MTLS]
+  clickhouse: {nativePort: 9440}
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: Database
+metadata: {name: events, namespace: ` + ns + `}
+spec: {serverRef: {name: analytics}, deletionPolicy: Delete}
+---
+apiVersion: external-databases.mautadine.com/v1alpha1
+kind: DatabaseUser
+metadata: {name: app, namespace: ` + ns + `}
+spec:
+  serverRef: {name: analytics}
+  grants: [{databaseRef: {name: events}, access: Owner}]
+`)
+			run("wait", "databaseuser/app", "-n", ns, "--for=condition=Ready", "--timeout=4m")
+
+			By("logging in from a pod")
+			apply(`
+apiVersion: v1
+kind: Pod
+metadata: {name: client, namespace: ` + ns + `}
+spec:
+  restartPolicy: Never
+  securityContext: {runAsUser: 1000, runAsNonRoot: true, fsGroup: 1000}
+  containers:
+    - name: client
+      image: clickhouse/clickhouse-server:26.8
+      command:
+        - bash
+        - -ec
+        - |
+          cat > /tmp/client.xml <<END
+          <config><openSSL><client>
+            <caConfig>/credentials/ca.crt</caConfig>
+            <certificateFile>/credentials/tls.crt</certificateFile>
+            <privateKeyFile>/credentials/tls.key</privateKeyFile>
+          </client></openSSL></config>
+          END
+          export HOME=/tmp
+          query() {
+            clickhouse-client --config-file /tmp/client.xml --secure --port 9440 \
+              --host "$(cat /credentials/host)" --user "$(cat /credentials/username)" \
+              --database "$(cat /credentials/database)" --query "$1"
+          }
+          query "CREATE TABLE clicks (n Int32) ENGINE = MergeTree ORDER BY n"
+          query "INSERT INTO clicks VALUES (42)"
+          query "SELECT 'total', sum(n), currentUser() FROM clicks"
+      volumeMounts: [{name: credentials, mountPath: /credentials, readOnly: true}]
+  volumes: [{name: credentials, secret: {secretName: app, defaultMode: 0440}}]
+`)
+			run("wait", "pod/client", "-n", ns, "--for=jsonpath={.status.phase}=Succeeded", "--timeout=2m")
+			Expect(run("logs", "client", "-n", ns)).To(ContainSubstring("total\t42\t" + ns + "-app"))
+			run("delete", "databaseuser", "app", "-n", ns, "--timeout=1m")
+			run("delete", "database", "events", "-n", ns, "--timeout=1m")
+			run("delete", "databaseserver", "analytics", "-n", ns, "--timeout=1m")
 		})
 
 		It("should let a pod log in to OpenSearch with a client certificate, as in the guide", func() {

@@ -218,6 +218,44 @@ type SQLServerUser struct {
 	Grants []SQLServerGrant `json:"grants,omitempty"`
 }
 
+// ClickHousePrivilege is a native ClickHouse privilege.
+// +kubebuilder:validation:Enum=SHOW;SHOW TABLES;SHOW COLUMNS;SHOW DICTIONARIES;SELECT;INSERT;ALTER;ALTER TABLE;ALTER VIEW;ALTER UPDATE;ALTER DELETE;ALTER COLUMN;ALTER INDEX;ALTER TTL;ALTER SETTINGS;ALTER MOVE PARTITION;ALTER FETCH PARTITION;ALTER FREEZE PARTITION;CREATE TABLE;CREATE VIEW;CREATE DICTIONARY;DROP TABLE;DROP VIEW;DROP DICTIONARY;TRUNCATE;OPTIMIZE;dictGet
+type ClickHousePrivilege string
+
+// ClickHouseGrant gives native privileges on a database, or on some of its tables.
+type ClickHouseGrant struct {
+	// databaseRef is the database to grant privileges on. It must be on the user's server.
+	// +required
+	DatabaseRef DatabaseReference `json:"databaseRef"`
+
+	// tables, views or dictionaries to grant privileges on. They do not have to exist yet. When unset, the
+	// grant covers the whole database.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=128
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=206
+	// +kubebuilder:validation:items:Pattern=`^[^*]+$`
+	// +listType=set
+	// +optional
+	Tables []string `json:"tables,omitempty"`
+
+	// privileges to grant.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=set
+	// +required
+	Privileges []ClickHousePrivilege `json:"privileges"`
+}
+
+// ClickHouseUser holds native ClickHouse permissions.
+type ClickHouseUser struct {
+	// grants of native privileges, added to the presets in spec.grants.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Grants []ClickHouseGrant `json:"grants,omitempty"`
+}
+
 // EntraIdentity is the managed identity or app registration that the pod gets through workload identity.
 // +kubebuilder:validation:XValidation:rule="has(self.clientID) || has(self.objectID)",message="set clientID or objectID"
 type EntraIdentity struct {
@@ -462,7 +500,7 @@ type MongoDBUser struct {
 }
 
 // DatabaseUserSpec defines a user, its permissions and its credentials.
-// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch), has(self.mongodb), has(self.sqlserver)].filter(b, b).size() <= 1",message="only one engine block is allowed"
+// +kubebuilder:validation:XValidation:rule="[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch), has(self.mongodb), has(self.sqlserver), has(self.clickhouse)].filter(b, b).size() <= 1",message="only one engine block is allowed"
 // +kubebuilder:validation:XValidation:rule="!has(self.authMethod) || self.authMethod != 'EntraID' || has(self.entraID)",message="EntraID needs entraID"
 type DatabaseUserSpec struct {
 	// serverRef is the server that holds the user.
@@ -531,6 +569,10 @@ type DatabaseUserSpec struct {
 	// sqlserver holds native permissions on SQL Server and Azure SQL Database.
 	// +optional
 	SQLServer *SQLServerUser `json:"sqlserver,omitempty"`
+
+	// clickhouse holds native ClickHouse permissions.
+	// +optional
+	ClickHouse *ClickHouseUser `json:"clickhouse,omitempty"`
 
 	// secret configures the generated Secret.
 	// +optional

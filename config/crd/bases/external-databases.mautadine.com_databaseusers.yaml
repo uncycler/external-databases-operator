@@ -97,6 +97,95 @@ spec:
                     - message: lifetime must be between 1h and 2160h (90 days)
                       rule: self >= duration('1h') && self <= duration('2160h')
                 type: object
+              clickhouse:
+                description: clickhouse holds native ClickHouse permissions.
+                properties:
+                  grants:
+                    description: grants of native privileges, added to the presets
+                      in spec.grants.
+                    items:
+                      description: ClickHouseGrant gives native privileges on a database,
+                        or on some of its tables.
+                      properties:
+                        databaseRef:
+                          description: databaseRef is the database to grant privileges
+                            on. It must be on the user's server.
+                          properties:
+                            kind:
+                              default: Database
+                              description: kind of the database.
+                              enum:
+                              - Database
+                              - ClusterDatabase
+                              type: string
+                            name:
+                              description: name of the database resource, not of the
+                                database on the server.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - name
+                          type: object
+                        privileges:
+                          description: privileges to grant.
+                          items:
+                            description: ClickHousePrivilege is a native ClickHouse
+                              privilege.
+                            enum:
+                            - SHOW
+                            - SHOW TABLES
+                            - SHOW COLUMNS
+                            - SHOW DICTIONARIES
+                            - SELECT
+                            - INSERT
+                            - ALTER
+                            - ALTER TABLE
+                            - ALTER VIEW
+                            - ALTER UPDATE
+                            - ALTER DELETE
+                            - ALTER COLUMN
+                            - ALTER INDEX
+                            - ALTER TTL
+                            - ALTER SETTINGS
+                            - ALTER MOVE PARTITION
+                            - ALTER FETCH PARTITION
+                            - ALTER FREEZE PARTITION
+                            - CREATE TABLE
+                            - CREATE VIEW
+                            - CREATE DICTIONARY
+                            - DROP TABLE
+                            - DROP VIEW
+                            - DROP DICTIONARY
+                            - TRUNCATE
+                            - OPTIMIZE
+                            - dictGet
+                            type: string
+                          maxItems: 32
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        tables:
+                          description: |-
+                            tables, views or dictionaries to grant privileges on. They do not have to exist yet. When unset, the
+                            grant covers the whole database.
+                          items:
+                            maxLength: 206
+                            minLength: 1
+                            pattern: ^[^*]+$
+                            type: string
+                          maxItems: 128
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - databaseRef
+                      - privileges
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               deletionPolicy:
                 default: Delete
                 description: deletionPolicy decides whether the user is removed from
@@ -843,7 +932,8 @@ spec:
             x-kubernetes-validations:
             - message: only one engine block is allowed
               rule: '[has(self.postgresql), has(self.mysql), has(self.redis), has(self.opensearch),
-                has(self.mongodb), has(self.sqlserver)].filter(b, b).size() <= 1'
+                has(self.mongodb), has(self.sqlserver), has(self.clickhouse)].filter(b,
+                b).size() <= 1'
             - message: EntraID needs entraID
               rule: '!has(self.authMethod) || self.authMethod != ''EntraID'' || has(self.entraID)'
           status:

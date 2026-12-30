@@ -68,6 +68,7 @@ const (
 	redisScheme      = "redis"
 	mongoDBScheme    = "mongodb"
 	sqlServerScheme  = "sqlserver"
+	clickHouseScheme = "clickhouse"
 
 	sslModeDisable = "disable"
 	sslModeRequire = "require"
@@ -107,6 +108,9 @@ var clientSettings = map[externaldatabasesv1alpha1.Engine]struct {
 		name: sqlServerScheme, scheme: sqlServerScheme, port: 1433, databases: true, passwordSuffix: "-a1",
 	},
 	externaldatabasesv1alpha1.EngineCosmosDB: {name: "cosmosdb", scheme: mongoDBScheme, port: 10255, databases: true},
+	externaldatabasesv1alpha1.EngineClickHouse: {
+		name: clickHouseScheme, scheme: httpScheme, port: 8443, databases: true, twoPasswords: true,
+	},
 }
 
 // generatedPassword matches what newPassword returns, without the suffix. Anything else in the Secret was put there by
@@ -134,12 +138,19 @@ type credentials struct {
 	maintenance string
 }
 
+func tlsDisabled(server *externaldatabasesv1alpha1.DatabaseServerSpec) bool {
+	return server.TLS != nil && server.TLS.Insecure == externaldatabasesv1alpha1.InsecureDisableTLS
+}
+
 // data returns the content of the Secret. The templates see the standard keys.
 func (c credentials) data(templates map[string]string) (map[string][]byte, error) {
 	settings := clientSettings[c.server.Engine]
 	addresses := make([]string, 0, len(c.server.Endpoints))
 	for _, endpoint := range c.server.Endpoints {
 		port := settings.port
+		if c.server.Engine == externaldatabasesv1alpha1.EngineClickHouse && tlsDisabled(c.server) {
+			port = 8123
+		}
 		if endpoint.Port != nil {
 			port = *endpoint.Port
 		}
@@ -201,6 +212,9 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 	if settings.scheme == sqlServerScheme {
 		c.sqlServerAddress(&uri, sslMode)
 	}
+	if native := c.server.ClickHouse; native != nil && native.NativePort != nil {
+		values["native-uri"] = clickHouseNativeURI(uri, *native.NativePort, sslMode)
+	}
 	if settings.scheme == mongoDBScheme {
 		c.mongoDBAddress(&uri, values, addresses, sslMode)
 	}
@@ -228,6 +242,20 @@ func (c credentials) data(templates map[string]string) (map[string][]byte, error
 		data[key] = out.Bytes()
 	}
 	return data, nil
+}
+
+// clickHouseNativeURI is the address for clients that do not use the HTTP interface.
+func clickHouseNativeURI(uri url.URL, port int32, sslMode string) string {
+	uri.Scheme, uri.Host = clickHouseScheme, net.JoinHostPort(uri.Hostname(), strconv.Itoa(int(port)))
+	query := url.Values{}
+	if sslMode != sslModeDisable {
+		query.Set("secure", "true")
+	}
+	if sslMode == sslModeRequire {
+		query.Set("skip_verify", "true")
+	}
+	uri.RawQuery = query.Encode()
+	return uri.String()
 }
 
 // sqlServerAddress completes the URI, which has the database among its parameters.

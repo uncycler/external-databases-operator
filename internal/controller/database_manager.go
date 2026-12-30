@@ -299,6 +299,10 @@ func sqlServerBlock(present bool) engineBlock {
 	}}
 }
 
+func clickHouseBlock(present bool) engineBlock {
+	return engineBlock{clickHouseScheme, present, []externaldatabasesv1alpha1.Engine{externaldatabasesv1alpha1.EngineClickHouse}}
+}
+
 // checkEngineBlocks refuses settings for another engine than that of the server.
 func checkEngineBlocks(kind externaldatabasesv1alpha1.Engine, blocks ...engineBlock) error {
 	for _, block := range blocks {

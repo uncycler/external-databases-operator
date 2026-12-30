@@ -231,6 +231,27 @@ spec:
                 x-kubernetes-validations:
                 - message: authMethods must not contain duplicates
                   rule: self.all(m, self.exists_one(n, n == m))
+              clickhouse:
+                description: clickhouse holds settings that only apply to ClickHouse.
+                properties:
+                  cluster:
+                    description: |-
+                      cluster is the name of the cluster in the configuration of the server. Databases and users are then
+                      managed on all of its nodes. Without it, the operator manages one node. ClickHouse Cloud does not need
+                      it.
+                    maxLength: 128
+                    minLength: 1
+                    pattern: ^[A-Za-z0-9_][A-Za-z0-9_.-]*$
+                    type: string
+                  nativePort:
+                    description: |-
+                      nativePort is the port of the native protocol, usually 9440 with TLS. It adds the key native-uri to
+                      the Secrets of users. The operator itself uses the HTTP interface.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                type: object
               confirmedClientCA:
                 description: |-
                   confirmedClientCA is the SHA-256 fingerprint of the operator's client CA that this server is
@@ -284,6 +305,7 @@ spec:
                 - CosmosDB
                 - SQLServer
                 - AzureSQLDatabase
+                - ClickHouse
                 type: string
                 x-kubernetes-validations:
                 - message: engine is immutable
@@ -402,6 +424,8 @@ spec:
                 AzureDocumentDB
               rule: '!has(self.mongodb) || self.engine in [''MongoDB'', ''AmazonDocumentDB'',
                 ''AzureDocumentDB'']'
+            - message: clickhouse settings only apply to ClickHouse
+              rule: '!has(self.clickhouse) || self.engine == ''ClickHouse'''
             - message: srv needs exactly one endpoint without a port
               rule: '!has(self.mongodb) || !has(self.mongodb.srv) || !self.mongodb.srv
                 || (size(self.endpoints) == 1 && !has(self.endpoints[0].port))'

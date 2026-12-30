@@ -73,6 +73,8 @@ type Config struct {
 	PasswordPlugin string
 	// ReplicaSet is the name of the replica set of a MongoDB server. The driver finds it when it is empty.
 	ReplicaSet string
+	// Cluster is the name of the ClickHouse cluster to manage. When it is empty, only one node is.
+	Cluster string
 	// SRV is set when the endpoint is a name to look up in DNS, which lists the servers of MongoDB.
 	SRV bool
 	// ClientCertificates is set when users may log in with a certificate.
@@ -196,6 +198,14 @@ type MySQLGrant struct {
 	Privileges []string
 }
 
+// ClickHouseGrant is a native grant on a ClickHouse database.
+type ClickHouseGrant struct {
+	Database string
+	// Tables is empty for the whole database.
+	Tables     []string
+	Privileges []string
+}
+
 // RedisAccess is what a user may do on a Redis or Valkey server.
 type RedisAccess struct {
 	Level AccessLevel
@@ -302,6 +312,7 @@ type User struct {
 	MongoDB            *MongoDBAccess
 	SQLServerRoles     []SQLServerRole
 	SQLServerGrants    []SQLServerGrant
+	ClickHouseGrants   []ClickHouseGrant
 }
 
 // UserState describes a user after EnsureUser.

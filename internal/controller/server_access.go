@@ -177,6 +177,9 @@ func (r *ServerAccess) engineConfig(
 	if spec.MongoDB != nil {
 		cfg.ReplicaSet, cfg.SRV = spec.MongoDB.ReplicaSet, spec.MongoDB.SRV
 	}
+	if spec.ClickHouse != nil {
+		cfg.Cluster = spec.ClickHouse.Cluster
+	}
 	for _, e := range spec.Endpoints {
 		endpoint := engine.Endpoint{Host: e.Host}
 		if e.Port != nil {

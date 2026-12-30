@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	externaldatabasesv1alpha1 "github.com/uncycler/external-databases-operator/api/v1alpha1"
+	"github.com/uncycler/external-databases-operator/test/clickhouseserver"
 	"github.com/uncycler/external-databases-operator/test/mongoserver"
 	"github.com/uncycler/external-databases-operator/test/mysqlserver"
 	"github.com/uncycler/external-databases-operator/test/opensearchserver"
@@ -60,6 +61,7 @@ var (
 	searchServer              *opensearchserver.Server
 	mongoServer               *mongoserver.Server
 	sqlServer                 *sqlserver.Server
+	clickHouse                *clickhouseserver.Server
 )
 
 func TestControllers(t *testing.T) {
@@ -89,6 +91,7 @@ var _ = BeforeSuite(func() {
 	servers.Go(func() (err error) { searchServer, err = opensearchserver.Start(serversCtx, "3"); return err })
 	servers.Go(func() (err error) { mongoServer, err = mongoserver.Start(serversCtx, "mongo:7.0"); return err })
 	servers.Go(func() (err error) { sqlServer, err = sqlserver.Start(serversCtx, "2022"); return err })
+	servers.Go(func() (err error) { clickHouse, err = clickhouseserver.Start(serversCtx, "26.8"); return err })
 	Expect(servers.Wait()).To(Succeed())
 
 	By("bootstrapping test environment")
@@ -133,6 +136,9 @@ var _ = AfterSuite(func() {
 	}
 	if mongoServer != nil {
 		Expect(mongoServer.Stop()).To(Succeed())
+	}
+	if clickHouse != nil {
+		Expect(clickHouse.Stop()).To(Succeed())
 	}
 	if sqlServer != nil {
 		Expect(sqlServer.Stop()).To(Succeed())

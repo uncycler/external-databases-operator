@@ -206,12 +206,32 @@ type MongoDBServer struct {
 	SRV bool `json:"srv,omitempty"`
 }
 
+// ClickHouseServer holds settings that only apply to ClickHouse.
+type ClickHouseServer struct {
+	// cluster is the name of the cluster in the configuration of the server. Databases and users are then
+	// managed on all of its nodes. Without it, the operator manages one node. ClickHouse Cloud does not need
+	// it.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`
+	// +optional
+	Cluster string `json:"cluster,omitempty"`
+
+	// nativePort is the port of the native protocol, usually 9440 with TLS. It adds the key native-uri to
+	// the Secrets of users. The operator itself uses the HTTP interface.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	NativePort *int32 `json:"nativePort,omitempty"`
+}
+
 // DatabaseServerSpec defines a database server that the operator connects to but does not run.
 // +kubebuilder:validation:XValidation:rule="size(self.endpoints) == 1 || self.engine in ['Redis', 'Valkey', 'MongoDB', 'AmazonDocumentDB']",message="this engine accepts exactly one endpoint"
 // +kubebuilder:validation:XValidation:rule="!has(self.postgresql) || self.engine == 'PostgreSQL'",message="postgresql settings only apply to PostgreSQL"
 // +kubebuilder:validation:XValidation:rule="!has(self.mysql) || self.engine in ['MySQL', 'MariaDB']",message="mysql settings only apply to MySQL and MariaDB"
 // +kubebuilder:validation:XValidation:rule="!has(self.mysql) || !has(self.mysql.passwordPlugin) || self.engine == 'MariaDB'",message="passwordPlugin only applies to MariaDB"
 // +kubebuilder:validation:XValidation:rule="!has(self.mongodb) || self.engine in ['MongoDB', 'AmazonDocumentDB', 'AzureDocumentDB']",message="mongodb settings only apply to MongoDB, AmazonDocumentDB and AzureDocumentDB"
+// +kubebuilder:validation:XValidation:rule="!has(self.clickhouse) || self.engine == 'ClickHouse'",message="clickhouse settings only apply to ClickHouse"
 // +kubebuilder:validation:XValidation:rule="!has(self.mongodb) || !has(self.mongodb.srv) || !self.mongodb.srv || (size(self.endpoints) == 1 && !has(self.endpoints[0].port))",message="srv needs exactly one endpoint without a port"
 // +kubebuilder:validation:XValidation:rule="!(self.engine in ['AmazonDocumentDB', 'AzureDocumentDB', 'CosmosDB', 'SQLServer', 'AzureSQLDatabase']) || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="this engine does not support MTLS"
 // +kubebuilder:validation:XValidation:rule="!has(self.tls) || !has(self.tls.insecure) || self.tls.insecure != 'DisableTLS' || (self.admin.authMethod != 'MTLS' && !self.authMethods.exists(m, m == 'MTLS'))",message="MTLS cannot be used when TLS is disabled"
@@ -284,6 +304,10 @@ type DatabaseServerSpec struct {
 	// mongodb holds settings that only apply to MongoDB, Amazon DocumentDB and Azure DocumentDB.
 	// +optional
 	MongoDB *MongoDBServer `json:"mongodb,omitempty"`
+
+	// clickhouse holds settings that only apply to ClickHouse.
+	// +optional
+	ClickHouse *ClickHouseServer `json:"clickhouse,omitempty"`
 }
 
 // DatabaseServerStatus defines the observed state of a server.
