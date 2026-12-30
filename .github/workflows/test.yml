@@ -21,8 +21,11 @@ jobs:
           # Apart from the others, because of the memory that three of these servers need.
           - name: SQL Server
             packages: ./internal/engine/sqlserver
+          # These start a server of every engine at once.
+          - name: Controllers
+            packages: ./internal/controller
           - name: Everything else
-            packages: $$(go list ./... | grep -v -e /e2e -e /engine/sqlserver)
+            packages: $$(go list ./... | grep -v -e /e2e -e /engine/sqlserver -e /internal/controller)
     steps:
       - name: Clone the code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

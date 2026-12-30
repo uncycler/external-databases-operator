@@ -148,13 +148,13 @@ func Start(ctx context.Context, version, licence string) (*Server, error) {
 
 func (s *Server) prepare(ctx context.Context) error {
 	// The licence and the first user only exist some time after the port is open.
-	for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(time.Second) {
+	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(time.Second) {
 		code, answer, err := s.Do(ctx, http.MethodGet, "/_license", "")
 		if err == nil && code == http.StatusOK {
 			break
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the server is not ready: %d %s: %w", code, answer, err)
+			return errors.Join(fmt.Errorf("the server is not ready: %d %s", code, answer), err)
 		}
 	}
 	user := func(role string) string { return `{"password": "` + Password + `", "roles": ["` + role + `"]}` }

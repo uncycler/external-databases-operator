@@ -152,7 +152,9 @@ var _ = AfterSuite(func() {
 	if sqlServer != nil {
 		Expect(sqlServer.Stop()).To(Succeed())
 	}
-	Expect(testEnv.Stop()).To(Succeed())
+	if testEnv != nil {
+		Expect(testEnv.Stop()).To(Succeed())
+	}
 })
 
 // getFirstFoundEnvTestBinaryDir locates the first binary in the specified path.
