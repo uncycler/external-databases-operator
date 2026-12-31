@@ -166,10 +166,10 @@ var _ = Describe("Client certificates", func() {
 	readyMessage := func(conditions []metav1.Condition) string {
 		return meta.FindStatusCondition(conditions, "Ready").Message
 	}
-	getSecret := func(name string) *corev1.Secret {
+	getSecret := func() *corev1.Secret {
 		GinkgoHelper()
 		secret := &corev1.Secret{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, secret)).To(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: "app"}, secret)).To(Succeed())
 		return secret
 	}
 
@@ -189,7 +189,7 @@ var _ = Describe("Client certificates", func() {
 		Expect(user.Status.CertificateExpiresAt.Time).To(BeTemporally("==", now.Add(3*time.Hour)))
 		Expect(user.Status.PasswordChangedAt).To(BeNil())
 
-		secret := getSecret("app")
+		secret := getSecret()
 		Expect(secret.Data).NotTo(HaveKey("password"))
 		Expect(string(secret.Data["uri"])).To(ContainSubstring("//" + namespace + "-app@"))
 		Expect(certificateLogin(secret)).To(Succeed())
@@ -202,13 +202,13 @@ var _ = Describe("Client certificates", func() {
 		By("changing nothing before two thirds of the lifetime")
 		now = now.Add(115 * time.Minute)
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
-		Expect(getSecret("app").ResourceVersion).To(Equal(secret.ResourceVersion))
+		Expect(getSecret().ResourceVersion).To(Equal(secret.ResourceVersion))
 		Expect(requeue).To(Equal(5*time.Minute), "it must wake up in time for the renewal")
 
 		By("renewing after that")
 		now = now.Add(5 * time.Minute)
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
-		renewed := getSecret("app")
+		renewed := getSecret()
 		Expect(renewed.Data["tls.crt"]).NotTo(Equal(secret.Data["tls.crt"]))
 		Expect(renewed.Data["keystore.p12"]).NotTo(Equal(secret.Data["keystore.p12"]))
 	})
@@ -221,7 +221,7 @@ var _ = Describe("Client certificates", func() {
 		Expect(reconcileUser(user)).To(Equal(reasonAuthenticationFailed))
 		Expect(readyMessage(user.Status.Conditions)).To(ContainSubstring(current.Fingerprint()))
 		Expect(conditionStatus(user.Status.Conditions, "Authenticated")).To(Equal(metav1.ConditionFalse))
-		Expect(getSecret("app").Data).NotTo(HaveKey("password"))
+		Expect(getSecret().Data).NotTo(HaveKey("password"))
 	})
 
 	It("removes the password of a user that moves to a certificate, and the other way round", func() {
@@ -229,7 +229,7 @@ var _ = Describe("Client certificates", func() {
 		createServer("pg")
 		user := createUser("app", func(s *userSpec) { s.AuthMethod, s.PostgreSQL = password, nil })
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
-		name, oldPassword := user.Status.Username, string(getSecret("app").Data["password"])
+		name, oldPassword := user.Status.Username, string(getSecret().Data["password"])
 		Expect(loginError(name, oldPassword, "postgres")).To(Succeed())
 
 		user.Spec.AuthMethod = mtls
@@ -241,7 +241,7 @@ var _ = Describe("Client certificates", func() {
 		user.Spec.AuthMethod = password
 		Expect(k8sClient.Update(ctx, user)).To(Succeed())
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
-		secret := getSecret("app")
+		secret := getSecret()
 		Expect(secret.Data).NotTo(HaveKey("tls.key"))
 		Expect(string(secret.Data["password"])).NotTo(Equal(oldPassword))
 		Expect(user.Status.CertificateExpiresAt).To(BeNil())
@@ -333,7 +333,7 @@ var _ = Describe("Client certificates", func() {
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
 		issuedBy := func(authority *ca.Authority) bool {
 			GinkgoHelper()
-			pair := currentCertificate(getSecret("app"))
+			pair := currentCertificate(getSecret())
 			return pair.Leaf.CheckSignatureFrom(authority.Certificate) == nil
 		}
 		sync := func() {
@@ -369,7 +369,7 @@ var _ = Describe("Client certificates", func() {
 		Expect(k8sClient.Update(ctx, server)).To(Succeed())
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
 		Expect(issuedBy(next)).To(BeTrue())
-		Expect(certificateLogin(getSecret("app"))).To(Succeed())
+		Expect(certificateLogin(getSecret())).To(Succeed())
 		sync()
 		Expect(secret.Data["tls.crt"]).To(Equal(current.CertPEM), "the other server still needs it")
 
@@ -379,9 +379,9 @@ var _ = Describe("Client certificates", func() {
 		sync()
 		Expect(secret.Data["tls.crt"]).To(Equal(next.CertPEM))
 		Expect(secret.Data).NotTo(HaveKey("next.crt"))
-		before := getSecret("app").ResourceVersion
+		before := getSecret().ResourceVersion
 		Expect(reconcileUser(user)).To(Equal(reasonAvailable))
-		Expect(getSecret("app").ResourceVersion).To(Equal(before), "certificates of the next CA stay valid")
+		Expect(getSecret().ResourceVersion).To(Equal(before), "certificates of the next CA stay valid")
 		sync()
 		Expect(secret.Data).NotTo(HaveKey("next.crt"), "the same request must not start another rotation")
 
