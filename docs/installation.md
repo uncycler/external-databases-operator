@@ -7,7 +7,7 @@ roles.
 
 ```sh
 helm install external-databases-operator \
-  oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.2 \
+  oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.3 \
   --namespace external-databases-operator-system --create-namespace
 ```
 
@@ -21,7 +21,7 @@ has an `install.yaml`, rendered from the chart with its default settings:
 
 ```sh
 kubectl apply --server-side -f \
-  https://github.com/uncycler/external-databases-operator/releases/download/v0.0.2/install.yaml
+  https://github.com/uncycler/external-databases-operator/releases/download/v0.0.3/install.yaml
 ```
 
 ## Limit access to Secrets
@@ -59,13 +59,13 @@ release workflow of this repository, without a long-lived key. Checking them nee
 cosign 3 or later:
 
 ```sh
-cosign verify docker.io/uncycler/external-databases-operator:v0.0.2 \
+cosign verify docker.io/uncycler/external-databases-operator:v0.0.3 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity https://github.com/uncycler/external-databases-operator/.github/workflows/release.yml@refs/tags/v0.0.2
+  --certificate-identity https://github.com/uncycler/external-databases-operator/.github/workflows/release.yml@refs/tags/v0.0.3
 ```
 
 The chart is in the same repository as the image, and has the same version. Its tag
-has no `v`: use `:0.0.2` in the command above to check the chart.
+has no `v`: use `:0.0.3` in the command above to check the chart.
 
 ## Metrics
 

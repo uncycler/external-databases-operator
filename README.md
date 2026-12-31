@@ -30,7 +30,7 @@ CRDs and cluster roles. Install the operator once per cluster.
 
 ```sh
 helm install external-databases-operator \
-  oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.2 \
+  oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.3 \
   --namespace external-databases-operator-system --create-namespace --wait
 ```
 
@@ -45,7 +45,7 @@ kubectl get pods -n external-databases-operator-system
 List every setting with its default value:
 
 ```sh
-helm show values oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.2
+helm show values oci://registry-1.docker.io/uncycler/external-databases-operator --version 0.0.3
 ```
 
 Put your changes in a file, and add `--values values.yaml` to the install command.
