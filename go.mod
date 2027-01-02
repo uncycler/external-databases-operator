@@ -14,7 +14,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.19
 	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.23
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.5
-	github.com/aws/smithy-go v1.33.1
+	github.com/aws/smithy-go v1.34.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/microsoft/go-mssqldb v1.12.0
