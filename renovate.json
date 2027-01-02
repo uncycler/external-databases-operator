@@ -26,6 +26,11 @@
   ],
   "packageRules": [
     {
+      "description": "Create pull requests without waiting for approval. The hosted app may require it with a rule, which only another rule overrides.",
+      "matchPackageNames": ["*"],
+      "dependencyDashboardApproval": false
+    },
+    {
       "description": "One pull request for Go libraries. Fix releases stay apart from minor releases, because they are automerged.",
       "matchManagers": ["gomod"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
